@@ -37,6 +37,10 @@ public final class TinyAsrEngine
   private static final long EN_RU_UK_SIZE = 38257705L;
   private static final String KA_HY_ASSET = "ka-hy.tzf";
   private static final long KA_HY_SIZE = 41183471L;
+  /** Audio (2 s) buffered before tinylid picks the language of a multi-language stream. */
+  private static final int DETECT_SAMPLES = 32000;
+  /** Samples per push when replaying buffered audio into a new stream. */
+  private static final int REPLAY_CHUNK = 3200;
 
   /** Languages the bundled tinyasr models cover, in the order automatic detection lists them. */
   public static final String[] LANGUAGES = { "en", "ru", "uk", "hy", "ka" };
@@ -113,6 +117,36 @@ public final class TinyAsrEngine
         schedule_release_locked();
       return ok;
     }
+  }
+
+  /** Starts a live streaming recognition. With one language the session opens at once; with several
+      candidates the first two seconds are buffered until tinylid picks the language. */
+  public Stream stream_start(String language_spec)
+  {
+    synchronized (_lock)
+    {
+      String[] candidates = candidates_of(language_spec);
+      Stream stream = new Stream(candidates);
+      if (candidates.length == 1 && !open_stream_locked(stream, candidates[0]))
+        return null;
+      schedule_release_locked();
+      return stream;
+    }
+  }
+
+  private boolean open_stream_locked(Stream stream, String language)
+  {
+    if (!ensure_loaded_locked(language))
+      return false;
+    long session = TinyAsrNative.sessionNew(_handle, language);
+    if (session == 0)
+    {
+      Log.e(TAG, "Failed to start tinyasr session for " + language);
+      return false;
+    }
+    stream._session = session;
+    stream._language = language;
+    return true;
   }
 
   /** Transcribes [pcm] (16 kHz mono shorts) in the given language spec; null on failure. */
@@ -342,6 +376,217 @@ public final class TinyAsrEngine
         _scheduler.shutdown();
         _scheduler = null;
       }
+    }
+  }
+
+  private static void append_words(StringBuilder out, JSONArray words)
+  {
+    if (words == null)
+      return;
+    for (int i = 0; i < words.length(); i++)
+    {
+      JSONObject word = words.optJSONObject(i);
+      if (word == null)
+        continue;
+      String text = word.optString("text", "");
+      if (text.isEmpty())
+        continue;
+      boolean join = word.optBoolean("join", false);
+      if (out.length() > 0 && !join)
+        out.append(' ');
+      out.append(text);
+    }
+  }
+
+  private static void copy_words(JSONArray dst, JSONArray src) throws JSONException
+  {
+    if (src == null)
+      return;
+    for (int i = 0; i < src.length(); i++)
+      dst.put(src.opt(i));
+  }
+
+  /** A live streaming recognition: partial words are reported as they come, committed words when
+      tinyasr freezes them, and the full text after [finish]. Only one thread calls it at a time. */
+  public final class Stream
+  {
+    private final String[] _candidates;
+    private short[] _buffer;
+    private int _buffered;
+    private long _session;
+    private String _language;
+    private boolean _failed;
+    private boolean _done;
+    private final StringBuilder _committed = new StringBuilder();
+    private JSONArray _partial = new JSONArray();
+    private String _display = "";
+
+    Stream(String[] candidates)
+    {
+      _candidates = candidates;
+    }
+
+    /** Pushes a chunk of 16 kHz mono audio; returns the display text when it changed, else null. */
+    public String push(short[] pcm, int offset, int count)
+    {
+      if (_done || _failed || count <= 0)
+        return null;
+      synchronized (_lock)
+      {
+        if (_session == 0)
+        {
+          append_buffer(pcm, offset, count);
+          if (_buffered < DETECT_SAMPLES)
+            return null;
+          if (!open_from_buffer_locked())
+            return null;
+          schedule_release_locked();
+          return update_display();
+        }
+        byte[] bytes = TinyAsrNative.sessionPush(_session, pcm, offset, count);
+        schedule_release_locked();
+        return apply_events(bytes);
+      }
+    }
+
+    /** Ends the recognition and returns the complete text, or null on failure. */
+    public String finish()
+    {
+      synchronized (_lock)
+      {
+        if (_done)
+          return _display;
+        _done = true;
+        if (_failed)
+          return null;
+        if (_session == 0 && _buffered > 0 && !open_from_buffer_locked())
+          return null;
+        if (_session == 0)
+          return null;
+        byte[] bytes = TinyAsrNative.sessionFinish(_session);
+        apply_events(bytes);
+        close_session_locked();
+        schedule_release_locked();
+        _buffer = null;
+        _buffered = 0;
+        _display = build_display();
+        return _display;
+      }
+    }
+
+    /** Discards the stream, freeing the native session. */
+    public void cancel()
+    {
+      synchronized (_lock)
+      {
+        _done = true;
+        close_session_locked();
+        _buffer = null;
+        _buffered = 0;
+        _partial = new JSONArray();
+        _committed.setLength(0);
+        _display = "";
+      }
+    }
+
+    private void append_buffer(short[] pcm, int offset, int count)
+    {
+      if (_buffer == null)
+        _buffer = new short[Math.max(DETECT_SAMPLES * 2, count)];
+      if (_buffered + count > _buffer.length)
+        _buffer = java.util.Arrays.copyOf(_buffer,
+            Math.max(_buffer.length * 2, _buffered + count));
+      System.arraycopy(pcm, offset, _buffer, _buffered, count);
+      _buffered += count;
+    }
+
+    private boolean open_from_buffer_locked()
+    {
+      if (!ensure_lid_locked())
+      {
+        _failed = true;
+        return false;
+      }
+      String detected = TinyAsrNative.lidDetect(_lid_handle, _buffer, _buffered, join(_candidates));
+      if (detected == null || !contains(_candidates, detected))
+        return false; // no speech yet (or nothing matched): keep buffering and retry
+      if (!open_stream_locked(this, detected))
+      {
+        _failed = true;
+        return false;
+      }
+      Log.i(TAG, "Streaming language=" + detected);
+      for (int off = 0; off < _buffered; off += REPLAY_CHUNK)
+      {
+        int n = Math.min(_buffered - off, REPLAY_CHUNK);
+        apply_events(TinyAsrNative.sessionPush(_session, _buffer, off, n));
+      }
+      _buffer = null;
+      _buffered = 0;
+      return true;
+    }
+
+    private String apply_events(byte[] bytes)
+    {
+      if (bytes == null)
+        return update_display();
+      String json = new String(bytes, StandardCharsets.UTF_8);
+      try
+      {
+        JSONArray events = new JSONArray(json);
+        for (int i = 0; i < events.length(); i++)
+        {
+          JSONObject event = events.optJSONObject(i);
+          if (event == null)
+            continue;
+          String type = event.optString("type", "");
+          if ("commit".equals(type))
+          {
+            append_words(_committed, event.optJSONArray("words"));
+          }
+          else if ("replace".equals(type))
+          {
+            _committed.setLength(0);
+            append_words(_committed, event.optJSONArray("words"));
+          }
+          else if ("partial".equals(type))
+          {
+            JSONArray partial = new JSONArray();
+            copy_words(partial, event.optJSONArray("open"));
+            copy_words(partial, event.optJSONArray("tail"));
+            _partial = partial;
+          }
+        }
+      }
+      catch (JSONException e)
+      {
+        Log.w(TAG, "Bad tinyasr stream events", e);
+      }
+      return update_display();
+    }
+
+    private String build_display()
+    {
+      StringBuilder out = new StringBuilder(_committed);
+      append_words(out, _partial);
+      return out.toString().trim();
+    }
+
+    private String update_display()
+    {
+      String text = build_display();
+      if (text.equals(_display))
+        return null;
+      _display = text;
+      return text;
+    }
+
+    private void close_session_locked()
+    {
+      if (_session != 0)
+        TinyAsrNative.sessionFree(_session);
+      _session = 0;
+      _language = null;
     }
   }
 }

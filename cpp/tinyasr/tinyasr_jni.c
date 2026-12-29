@@ -175,6 +175,95 @@ Java_juloo_keyboard2_voice_TinyAsrNative_decode(JNIEnv *env, jclass cls,
   return result;
 }
 
+static jbyteArray json_bytes(JNIEnv *env, const char *json)
+{
+  if (json == NULL)
+    return NULL;
+  size_t len = strlen(json);
+  jbyteArray result = (*env)->NewByteArray(env, (jsize)len);
+  if (result != NULL)
+    (*env)->SetByteArrayRegion(env, result, 0, (jsize)len, (const jbyte *)json);
+  return result;
+}
+
+/* Converts count shorts starting at offset to floats; returns NULL on allocation/JNI error. */
+static float *shorts_to_floats(JNIEnv *env, jshortArray pcm, jint offset, jint count)
+{
+  if (pcm == NULL || count < 1 || offset < 0)
+    return NULL;
+  jsize avail = (*env)->GetArrayLength(env, pcm);
+  if (offset > avail || count > avail - offset)
+    return NULL;
+  jshort *shorts = malloc((size_t)count * sizeof(jshort));
+  float *floats = malloc((size_t)count * sizeof(float));
+  if (shorts == NULL || floats == NULL)
+  {
+    free(shorts);
+    free(floats);
+    return NULL;
+  }
+  (*env)->GetShortArrayRegion(env, pcm, offset, count, shorts);
+  if ((*env)->ExceptionCheck(env))
+  {
+    free(shorts);
+    free(floats);
+    return NULL;
+  }
+  for (int i = 0; i < count; i++)
+    floats[i] = (float)shorts[i] / 32768.0f;
+  free(shorts);
+  return floats;
+}
+
+JNIEXPORT jlong JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_sessionNew(JNIEnv *env, jclass cls,
+    jlong handle, jstring language)
+{
+  tinyasr_models *m = (tinyasr_models *)(intptr_t)handle;
+  if (m == NULL || language == NULL)
+    return 0;
+  const char *lang = (*env)->GetStringUTFChars(env, language, NULL);
+  if (lang == NULL)
+    return 0;
+  char err[512] = {0};
+  tinyasr_session *s = tinyasr_session_new(m, lang, NULL, 4, 0, err, sizeof err);
+  if (s == NULL)
+    LOGE("session_new failed: %s", err);
+  (*env)->ReleaseStringUTFChars(env, language, lang);
+  return (jlong)(intptr_t)s;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_sessionPush(JNIEnv *env, jclass cls,
+    jlong handle, jshortArray pcm, jint offset, jint count)
+{
+  tinyasr_session *s = (tinyasr_session *)(intptr_t)handle;
+  if (s == NULL)
+    return NULL;
+  float *floats = shorts_to_floats(env, pcm, offset, count);
+  if (floats == NULL)
+    return NULL;
+  const char *json = tinyasr_session_push(s, floats, (size_t)count);
+  jbyteArray result = json_bytes(env, json);
+  free(floats);
+  return result;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_sessionFinish(JNIEnv *env, jclass cls, jlong handle)
+{
+  tinyasr_session *s = (tinyasr_session *)(intptr_t)handle;
+  if (s == NULL)
+    return NULL;
+  return json_bytes(env, tinyasr_session_finish(s));
+}
+
+JNIEXPORT void JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_sessionFree(JNIEnv *env, jclass cls, jlong handle)
+{
+  tinyasr_session_free((tinyasr_session *)(intptr_t)handle);
+}
+
 static uint8_t *read_file(const char *path, size_t *len_out)
 {
   FILE *f = fopen(path, "rb");

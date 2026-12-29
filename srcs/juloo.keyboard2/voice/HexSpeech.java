@@ -28,6 +28,12 @@ public final class HexSpeech
     return tinyAsr.prepare(languages);
   }
 
+  /** Starts a live streaming recognition for [languages]: one code, or a list to detect among. */
+  public TinyAsrEngine.Stream stream_start(String languages)
+  {
+    return tinyAsr.stream_start(languages);
+  }
+
   /** Transcribes [pcm] in [languages]: one code, or a comma-separated list to detect among. */
   public String decode(short[] pcm, int count, String languages, long job)
   {

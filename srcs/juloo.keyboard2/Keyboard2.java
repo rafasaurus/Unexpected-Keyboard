@@ -59,6 +59,7 @@ public class Keyboard2 extends InputMethodService
   private HexVoiceInput _hexVoiceInput;
   private boolean _startVoiceAfterPermission;
   private boolean _voicePushToTalkActive;
+  private boolean _voiceComposing;
   private Toast _voiceStateToast;
 
   private Config _config;
@@ -674,6 +675,8 @@ public class Keyboard2 extends InputMethodService
 
     public void onVoiceStateChanged(HexVoiceInput.State state)
     {
+      if (state == HexVoiceInput.State.IDLE)
+        _voiceComposing = false;
       _keyboard_layout_view.set_voice_input_active(
           state == HexVoiceInput.State.CONNECTING
           || state == HexVoiceInput.State.LISTENING);
@@ -717,6 +720,17 @@ public class Keyboard2 extends InputMethodService
     {
       if (_config.voice_bar && _voice_bar.isShown())
         _voice_bar.push_level(rms);
+    }
+
+    public void onVoiceComposing(String text)
+    {
+      boolean empty = text == null || text.isEmpty();
+      if (empty && !_voiceComposing)
+        return;
+      InputConnection conn = getCurrentInputConnection();
+      if (conn != null)
+        conn.setComposingText(empty ? "" : text, 1);
+      _voiceComposing = !empty;
     }
 
     public Handler getHandler()

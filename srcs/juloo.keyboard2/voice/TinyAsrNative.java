@@ -25,4 +25,15 @@ final class TinyAsrNative
 
   /** Returns the detected language code among [candidates], or null. */
   static native String lidDetect(long handle, short[] pcm, int count, String candidates);
+
+  /** Starts a live streaming session for one language; returns a native handle or 0 on failure. */
+  static native long sessionNew(long models_handle, String language);
+
+  /** Pushes audio; returns a JSON array of events, or null on failure. */
+  static native byte[] sessionPush(long session, short[] pcm, int offset, int count);
+
+  /** Finishes the session; returns the final JSON array of events, or null on failure. */
+  static native byte[] sessionFinish(long session);
+
+  static native void sessionFree(long session);
 }

@@ -17,9 +17,9 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.atomic.AtomicLong;
 import juloo.keyboard2.voice.HexSpeech;
 import juloo.keyboard2.voice.PcmBuffer;
+import juloo.keyboard2.voice.TinyAsrEngine;
 
 /** Coordinates microphone capture, local Hex ASR, and InputConnection updates. */
 public final class HexVoiceInput
@@ -29,7 +29,8 @@ public final class HexVoiceInput
   private static final int SAMPLES_PER_FRAME = 320;
   private static final int PCM_BYTES_PER_FRAME = SAMPLES_PER_FRAME * 2;
   private static final int MAX_SAMPLES = SAMPLE_RATE * 60;
-  private static final AtomicLong NEXT_JOB = new AtomicLong(1);
+  /** Samples accumulated (200 ms) between live streaming pushes. */
+  private static final int STREAM_CHUNK_SAMPLES = 3200;
 
   public enum State
   {
@@ -46,6 +47,8 @@ public final class HexVoiceInput
     void onVoiceFailure(String message);
     /** The latest capture frame's RMS level (0..1), on the main thread. */
     void onVoiceLevel(float rms);
+    /** The live transcript so far; "" clears the composing text. On the main thread. */
+    void onVoiceComposing(String text);
   }
 
   private final Context context;
@@ -137,7 +140,6 @@ public final class HexVoiceInput
   public void cancel()
   {
     SessionRun run;
-    long job;
     synchronized (lock)
     {
       run = activeRun;
@@ -147,12 +149,8 @@ public final class HexVoiceInput
       run.cancelled = true;
       run.stopRequested = true;
       run.buffer.reset();
-      job = run.decodeJob;
-      run.decodeJob = 0;
     }
     Log.i(TAG, "voice_cancel");
-    if (job != 0)
-      speech.abort(job);
     stopRecorder(run);
     postCancelledIdle(run);
   }
@@ -195,6 +193,18 @@ public final class HexVoiceInput
     });
   }
 
+  private void postComposing(final SessionRun run, final String text)
+  {
+    mainHandler.post(() -> {
+      synchronized (lock)
+      {
+        if (activeRun != run || run.cancelled)
+          return;
+      }
+      host.onVoiceComposing(text);
+    });
+  }
+
   private void postCancelledIdle(final SessionRun run)
   {
     mainHandler.post(() -> {
@@ -203,6 +213,7 @@ public final class HexVoiceInput
         if (activeRun != null && activeRun != run)
           return;
       }
+      host.onVoiceComposing("");
       host.onVoiceStateChanged(State.IDLE);
     });
   }
@@ -215,7 +226,6 @@ public final class HexVoiceInput
         return;
       activeRun = null;
       run.stopRequested = true;
-      run.decodeJob = 0;
       run.buffer.reset();
     }
     mainHandler.post(() -> {
@@ -224,6 +234,7 @@ public final class HexVoiceInput
         if (activeRun != null && activeRun != run)
           return;
       }
+      host.onVoiceComposing("");
       if (failure != null)
         host.onVoiceFailure(failure);
       host.onVoiceStateChanged(State.IDLE);
@@ -294,7 +305,6 @@ public final class HexVoiceInput
     final Object recorderLock = new Object();
 
     volatile AudioRecord recorder;
-    volatile long decodeJob;
     volatile boolean stopRequested;
     volatile boolean cancelled;
     /** When the waveform last got a level; Hex's recorder meters every 75 ms. */
@@ -355,76 +365,91 @@ public final class HexVoiceInput
         return;
       }
 
+      TinyAsrEngine.Stream stream = null;
+      try
+      {
+        stream = speech.stream_start(language);
+      }
+      catch (Throwable error)
+      {
+        Log.e(TAG, "Failed to start voice input", error);
+      }
+      if (cancelled)
+      {
+        if (stream != null)
+          stream.cancel();
+        return;
+      }
+      if (stream == null)
+      {
+        Log.e(TAG, "Failed to load speech model");
+        terminate(this, "Failed to load speech model");
+        return;
+      }
+
       String recorderFailure = null;
       try
       {
-        recordAudio();
+        recordAudio(stream);
       }
       catch (Throwable error)
       {
         if (cancelled)
+        {
+          stream.cancel();
           return;
+        }
         if (stopRequested)
           Log.w(TAG, "Recorder stopped with error", error);
         else
           recorderFailure = failureMessage(error);
       }
       if (cancelled)
+      {
+        stream.cancel();
         return;
+      }
       if (recorderFailure != null)
       {
+        stream.cancel();
         Log.e(TAG, "Recorder failed: " + recorderFailure);
         terminate(this, recorderFailure);
         return;
       }
 
       int count;
-      short[] pcm;
-      long job;
       synchronized (lock)
       {
         if (cancelled || activeRun != this)
-          return;
-        count = buffer.size();
-        if (count == 0)
-        {
-          pcm = null;
-          job = 0;
-        }
+          count = -1;
         else
-        {
-          pcm = buffer.toArray();
-          job = NEXT_JOB.getAndIncrement();
-          decodeJob = job;
-        }
+          count = buffer.size();
       }
-      if (pcm == null)
+      if (count < 0)
       {
+        stream.cancel();
+        return;
+      }
+      if (count == 0)
+      {
+        stream.cancel();
         Log.i(TAG, "voice_empty_audio");
         terminate(this, null);
         return;
       }
 
       postState(this, State.FINISHING);
-      Log.i(TAG, "voice_decode_start samples=" + count + " job=" + job);
+      Log.i(TAG, "voice_stream_finish samples=" + count);
       String text = null;
       try
       {
         if (!cancelled)
-          text = speech.decode(pcm, count, language, job);
+          text = stream.finish();
       }
       catch (Throwable error)
       {
         if (!cancelled)
           Log.e(TAG, "Speech decode failed", error);
-      }
-      finally
-      {
-        synchronized (lock)
-        {
-          if (decodeJob == job)
-            decodeJob = 0;
-        }
       }
       if (cancelled)
         return;
@@ -444,7 +469,7 @@ public final class HexVoiceInput
       deliverText(this, text);
     }
 
-    private void recordAudio() throws IOException
+    private void recordAudio(TinyAsrEngine.Stream stream) throws IOException
     {
       if (ContextCompat.checkSelfPermission(context,
           Manifest.permission.RECORD_AUDIO)
@@ -457,10 +482,11 @@ public final class HexVoiceInput
         throw new IOException("Invalid AudioRecord buffer size: "
             + minimumBuffer);
 
+      // A two-second ring buffer absorbs the live tinyasr pushes (and a model load) without dropping audio.
       AudioRecord audioRecord = new AudioRecord(
           MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
           AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-          Math.max(minimumBuffer, PCM_BYTES_PER_FRAME * 4));
+          Math.max(minimumBuffer, SAMPLE_RATE * 2 * 2));
       try
       {
         if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED)
@@ -480,6 +506,8 @@ public final class HexVoiceInput
         Log.i(TAG, "voice_listening");
 
         short[] frame = new short[SAMPLES_PER_FRAME];
+        short[] streamChunk = new short[STREAM_CHUNK_SAMPLES];
+        int streamChunkLen = 0;
         int frameIndex = 0;
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
         try
@@ -499,6 +527,23 @@ public final class HexVoiceInput
               if (cancelled || stopRequested)
                 break;
               full = !buffer.append(frame, 0, read) || buffer.isFull();
+            }
+            // Feed the live stream in 200 ms chunks so words show up while talking.
+            if (streamChunkLen + read > STREAM_CHUNK_SAMPLES)
+            {
+              String live = stream.push(streamChunk, 0, streamChunkLen);
+              if (live != null)
+                postComposing(this, live);
+              streamChunkLen = 0;
+            }
+            System.arraycopy(frame, 0, streamChunk, streamChunkLen, read);
+            streamChunkLen += read;
+            if (streamChunkLen >= STREAM_CHUNK_SAMPLES)
+            {
+              String live = stream.push(streamChunk, 0, streamChunkLen);
+              if (live != null)
+                postComposing(this, live);
+              streamChunkLen = 0;
             }
             // Same cadence as Hex's recorder: meter at most every 75 ms, so the waveform's dot wave moves
             // and scrolls at the original's speed.
@@ -527,6 +572,12 @@ public final class HexVoiceInput
         finally
         {
           Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);
+        }
+        if (!cancelled && streamChunkLen > 0)
+        {
+          String live = stream.push(streamChunk, 0, streamChunkLen);
+          if (live != null)
+            postComposing(this, live);
         }
       }
       finally
