@@ -1,0 +1,501 @@
+package juloo.keyboard2;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.util.Log;
+import android.view.inputmethod.InputConnection;
+import androidx.core.content.ContextCompat;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import juloo.keyboard2.voice.HexSpeech;
+import juloo.keyboard2.voice.PcmBuffer;
+
+/** Coordinates microphone capture, local Hex ASR, and InputConnection updates. */
+public final class HexVoiceInput
+{
+  private static final String TAG = "Unexpected/HexASR";
+  private static final int SAMPLE_RATE = 16000;
+  private static final int SAMPLES_PER_FRAME = 320;
+  private static final int PCM_BYTES_PER_FRAME = SAMPLES_PER_FRAME * 2;
+  private static final int MAX_SAMPLES = SAMPLE_RATE * 60;
+
+  public enum State
+  {
+    IDLE,
+    CONNECTING,
+    LISTENING,
+    FINISHING
+  }
+
+  public interface Host
+  {
+    InputConnection getCurrentInputConnection();
+    void onVoiceStateChanged(State state);
+    void onVoiceFailure(String message);
+  }
+
+  private final Context context;
+  private final Host host;
+  private final Handler mainHandler;
+  private final HexSpeech speech;
+  private final ExecutorService executor;
+  private final Object lock = new Object();
+
+  private SessionRun activeRun;
+  private long nextJob = 1;
+  private boolean destroyed;
+
+  public HexVoiceInput(Context context, Host host)
+  {
+    this.context = context.getApplicationContext();
+    this.host = host;
+    mainHandler = new Handler(Looper.getMainLooper());
+    speech = HexSpeech.get(this.context);
+    executor = Executors.newSingleThreadExecutor(new ThreadFactory()
+    {
+      @Override
+      public Thread newThread(Runnable runnable)
+      {
+        Thread thread = new Thread(runnable, "hex-voice");
+        thread.setDaemon(true);
+        return thread;
+      }
+    });
+  }
+
+  public boolean isActive()
+  {
+    synchronized (lock)
+    {
+      return activeRun != null;
+    }
+  }
+
+  public void start()
+  {
+    synchronized (lock)
+    {
+      if (activeRun != null)
+        return;
+      if (destroyed)
+        throw new IllegalStateException("Hex voice input was destroyed");
+      if (ContextCompat.checkSelfPermission(context,
+          Manifest.permission.RECORD_AUDIO)
+          != PackageManager.PERMISSION_GRANTED)
+        throw new SecurityException("Microphone permission is not granted");
+      SessionRun run = new SessionRun();
+      activeRun = run;
+      Log.i(TAG, "voice_start_requested");
+      postState(run, State.CONNECTING);
+      executor.execute(run);
+    }
+  }
+
+  public void stop()
+  {
+    SessionRun run;
+    synchronized (lock)
+    {
+      run = activeRun;
+      if (run == null || run.stopRequested)
+        return;
+      run.stopRequested = true;
+    }
+    Log.i(TAG, "voice_stop_requested");
+    stopRecorder(run);
+  }
+
+  public void toggle()
+  {
+    boolean active;
+    synchronized (lock)
+    {
+      active = activeRun != null;
+    }
+    if (active)
+      stop();
+    else
+      start();
+  }
+
+  /** Stops an active session from any thread, discarding its audio and result. */
+  public void cancel()
+  {
+    SessionRun run;
+    long job;
+    synchronized (lock)
+    {
+      run = activeRun;
+      if (run == null)
+        return;
+      activeRun = null;
+      run.cancelled = true;
+      run.stopRequested = true;
+      run.buffer.reset();
+      job = run.decodeJob;
+      run.decodeJob = 0;
+    }
+    Log.i(TAG, "voice_cancel");
+    if (job != 0)
+      speech.abort(job);
+    stopRecorder(run);
+    postCancelledIdle(run);
+  }
+
+  public void shutdown()
+  {
+    synchronized (lock)
+    {
+      if (destroyed)
+        return;
+      destroyed = true;
+    }
+    cancel();
+    executor.shutdownNow();
+  }
+
+  private void postState(final SessionRun run, final State state)
+  {
+    mainHandler.post(() -> {
+      synchronized (lock)
+      {
+        if (activeRun != run || run.cancelled)
+          return;
+        if (state == State.LISTENING && run.stopRequested)
+          return;
+      }
+      host.onVoiceStateChanged(state);
+    });
+  }
+
+  private void postCancelledIdle(final SessionRun run)
+  {
+    mainHandler.post(() -> {
+      synchronized (lock)
+      {
+        if (activeRun != null && activeRun != run)
+          return;
+      }
+      host.onVoiceStateChanged(State.IDLE);
+    });
+  }
+
+  private void terminate(final SessionRun run, final String failure)
+  {
+    synchronized (lock)
+    {
+      if (activeRun != run)
+        return;
+      activeRun = null;
+      run.stopRequested = true;
+      run.decodeJob = 0;
+      run.buffer.reset();
+    }
+    mainHandler.post(() -> {
+      synchronized (lock)
+      {
+        if (activeRun != null && activeRun != run)
+          return;
+      }
+      if (failure != null)
+        host.onVoiceFailure(failure);
+      host.onVoiceStateChanged(State.IDLE);
+    });
+  }
+
+  private void deliverText(final SessionRun run, final String text)
+  {
+    mainHandler.post(() -> {
+      synchronized (lock)
+      {
+        if (activeRun != run || run.cancelled)
+          return;
+        activeRun = null;
+        run.stopRequested = true;
+        run.buffer.reset();
+        InputConnection connection = host.getCurrentInputConnection();
+        if (connection != null)
+          connection.commitText(text, 1);
+      }
+      host.onVoiceStateChanged(State.IDLE);
+    });
+  }
+
+  private void stopRecorder(SessionRun run)
+  {
+    AudioRecord audioRecord;
+    synchronized (lock)
+    {
+      audioRecord = run.recorder;
+    }
+    if (audioRecord == null)
+      return;
+    synchronized (run.recorderLock)
+    {
+      stopQuietly(audioRecord);
+    }
+  }
+
+  private static void stopQuietly(AudioRecord audioRecord)
+  {
+    if (audioRecord == null)
+      return;
+    try
+    {
+      if (audioRecord.getRecordingState()
+          == AudioRecord.RECORDSTATE_RECORDING)
+        audioRecord.stop();
+    }
+    catch (Throwable error)
+    {
+      Log.w(TAG, "Failed to stop recorder", error);
+    }
+  }
+
+  private static String failureMessage(Throwable problem)
+  {
+    String message = problem.getMessage();
+    if (message == null || message.isEmpty())
+      return problem.getClass().getSimpleName();
+    return message;
+  }
+
+  private final class SessionRun implements Runnable
+  {
+    final PcmBuffer buffer = new PcmBuffer(MAX_SAMPLES);
+    final Object recorderLock = new Object();
+
+    volatile AudioRecord recorder;
+    volatile long decodeJob;
+    volatile boolean stopRequested;
+    volatile boolean cancelled;
+
+    @Override
+    public void run()
+    {
+      Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+      try
+      {
+        runSession();
+      }
+      catch (Throwable error)
+      {
+        if (!cancelled)
+        {
+          Log.e(TAG, "Voice input failed", error);
+          terminate(this, failureMessage(error));
+        }
+      }
+    }
+
+    private void runSession()
+    {
+      if (cancelled)
+        return;
+      Log.i(TAG, "voice_load_model");
+      speech.load();
+      if (cancelled)
+        return;
+      if (!speech.isLoaded())
+      {
+        Log.e(TAG, "Failed to load speech model");
+        terminate(this, "Failed to load speech model");
+        return;
+      }
+      if (stopRequested)
+      {
+        terminate(this, null);
+        return;
+      }
+
+      String recorderFailure = null;
+      try
+      {
+        recordAudio();
+      }
+      catch (Throwable error)
+      {
+        if (cancelled)
+          return;
+        if (stopRequested)
+          Log.w(TAG, "Recorder stopped with error", error);
+        else
+          recorderFailure = failureMessage(error);
+      }
+      if (cancelled)
+        return;
+      if (recorderFailure != null)
+      {
+        Log.e(TAG, "Recorder failed: " + recorderFailure);
+        terminate(this, recorderFailure);
+        return;
+      }
+
+      int count;
+      short[] pcm;
+      long job;
+      synchronized (lock)
+      {
+        if (cancelled || activeRun != this)
+          return;
+        count = buffer.size();
+        if (count == 0)
+        {
+          pcm = null;
+          job = 0;
+        }
+        else
+        {
+          pcm = buffer.toArray();
+          job = nextJob++;
+          decodeJob = job;
+        }
+      }
+      if (pcm == null)
+      {
+        Log.i(TAG, "voice_empty_audio");
+        terminate(this, null);
+        return;
+      }
+
+      postState(this, State.FINISHING);
+      Log.i(TAG, "voice_decode_start samples=" + count + " job=" + job);
+      String text = null;
+      try
+      {
+        if (!cancelled)
+          text = speech.decode(pcm, count, job);
+      }
+      catch (Throwable error)
+      {
+        if (!cancelled)
+          Log.e(TAG, "Speech decode failed", error);
+      }
+      finally
+      {
+        synchronized (lock)
+        {
+          if (decodeJob == job)
+            decodeJob = 0;
+        }
+      }
+      if (cancelled)
+        return;
+      if (text == null)
+      {
+        Log.w(TAG, "voice_decode_failed");
+        terminate(this, "Speech recognition failed");
+        return;
+      }
+      if (text.trim().isEmpty())
+      {
+        Log.i(TAG, "voice_decode_empty");
+        terminate(this, "No speech recognized");
+        return;
+      }
+      Log.i(TAG, "voice_decode_done chars=" + text.length());
+      deliverText(this, text);
+    }
+
+    private void recordAudio() throws IOException
+    {
+      if (ContextCompat.checkSelfPermission(context,
+          Manifest.permission.RECORD_AUDIO)
+          != PackageManager.PERMISSION_GRANTED)
+        throw new SecurityException("Microphone permission was revoked");
+
+      int minimumBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+          AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+      if (minimumBuffer <= 0)
+        throw new IOException("Invalid AudioRecord buffer size: "
+            + minimumBuffer);
+
+      AudioRecord audioRecord = new AudioRecord(
+          MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
+          AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+          Math.max(minimumBuffer, PCM_BYTES_PER_FRAME * 4));
+      try
+      {
+        if (audioRecord.getState() != AudioRecord.STATE_INITIALIZED)
+          throw new IOException("AudioRecord initialization failed");
+        synchronized (lock)
+        {
+          if (cancelled || stopRequested)
+            return;
+          recorder = audioRecord;
+          audioRecord.startRecording();
+        }
+        if (audioRecord.getRecordingState()
+            != AudioRecord.RECORDSTATE_RECORDING)
+          throw new IOException("AudioRecord did not enter recording state");
+        if (!cancelled && !stopRequested)
+          postState(this, State.LISTENING);
+        Log.i(TAG, "voice_listening");
+
+        short[] frame = new short[SAMPLES_PER_FRAME];
+        int frameIndex = 0;
+        while (!stopRequested && !cancelled)
+        {
+          int read = audioRecord.read(frame, 0, SAMPLES_PER_FRAME);
+          if (read < 0)
+          {
+            if (stopRequested || cancelled)
+              break;
+            throw new IOException("AudioRecord read failed: " + read);
+          }
+          if (read == 0)
+            continue;
+          boolean full;
+          synchronized (lock)
+          {
+            if (cancelled || stopRequested)
+              break;
+            full = !buffer.append(frame, 0, read) || buffer.isFull();
+          }
+          frameIndex++;
+          if (frameIndex == 1 || frameIndex % 50 == 0)
+            Log.i(TAG, "audio_frames=" + frameIndex);
+          if (full)
+          {
+            Log.i(TAG, "voice_cap_reached frames=" + frameIndex);
+            break;
+          }
+        }
+      }
+      finally
+      {
+        releaseRecorder(audioRecord);
+      }
+    }
+
+    private void releaseRecorder(AudioRecord audioRecord)
+    {
+      synchronized (lock)
+      {
+        if (recorder == audioRecord)
+          recorder = null;
+      }
+      synchronized (recorderLock)
+      {
+        stopQuietly(audioRecord);
+        try
+        {
+          audioRecord.release();
+        }
+        catch (Throwable error)
+        {
+          Log.w(TAG, "Failed to release recorder", error);
+        }
+      }
+    }
+  }
+}
