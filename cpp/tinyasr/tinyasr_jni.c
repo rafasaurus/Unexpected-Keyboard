@@ -1,0 +1,173 @@
+/* JNI bridge for tinyasr (https://github.com/dkaraush/tinyasr, Apache-2.0, vendored in this directory).
+ * One recognizer model per call; audio is 16 kHz mono short PCM from HexVoiceInput. The result is a
+ * UTF-8 JSON array of tinyasr's word events ({"text": ...}) for TinyAsrEngine to join. */
+#include <jni.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <android/log.h>
+#include "tinyasr.h"
+
+#define TAG "TinyAsrJni"
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+#define PUSH_CHUNK 16000
+
+JNIEXPORT jlong JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_load(JNIEnv *env, jclass cls,
+    jstring asr_path, jstring vad_path)
+{
+  const char *asr = (*env)->GetStringUTFChars(env, asr_path, NULL);
+  const char *vad = (*env)->GetStringUTFChars(env, vad_path, NULL);
+  char err[512] = {0};
+  tinyasr_models *m = NULL;
+  if (asr != NULL && vad != NULL)
+    m = tinyasr_load_file(asr, vad, err, sizeof err);
+  if (m == NULL)
+    LOGE("load failed: %s", err);
+  if (asr != NULL)
+    (*env)->ReleaseStringUTFChars(env, asr_path, asr);
+  if (vad != NULL)
+    (*env)->ReleaseStringUTFChars(env, vad_path, vad);
+  return (jlong)(intptr_t)m;
+}
+
+JNIEXPORT void JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_free(JNIEnv *env, jclass cls, jlong handle)
+{
+  tinyasr_free((tinyasr_models *)(intptr_t)handle);
+}
+
+typedef struct
+{
+  char *data;
+  size_t len;
+  size_t cap;
+  int first;
+  int failed;
+} buffer;
+
+static void buffer_append(buffer *b, const char *s, size_t n)
+{
+  if (b->failed)
+    return;
+  if (b->len + n + 1 > b->cap)
+  {
+    size_t cap = b->cap < 4096 ? 4096 : b->cap;
+    while (cap < b->len + n + 1)
+      cap *= 2;
+    char *p = realloc(b->data, cap);
+    if (p == NULL)
+    {
+      b->failed = 1;
+      return;
+    }
+    b->data = p;
+    b->cap = cap;
+  }
+  memcpy(b->data + b->len, s, n);
+  b->len += n;
+  b->data[b->len] = '\0';
+}
+
+/* Appends the elements of a JSON array, dropping its brackets. */
+static void append_array(buffer *b, const char *json)
+{
+  if (json == NULL)
+    return;
+  while (*json == ' ' || *json == '\n' || *json == '\t')
+    json++;
+  size_t n = strlen(json);
+  if (n < 2 || json[0] != '[' || json[n - 1] != ']')
+    return;
+  const char *inner = json + 1;
+  size_t inner_len = n - 2;
+  while (inner_len > 0 && (inner[inner_len - 1] == ' ' || inner[inner_len - 1] == '\n'))
+    inner_len--;
+  while (inner_len > 0 && (*inner == ' ' || *inner == '\n'))
+  {
+    inner++;
+    inner_len--;
+  }
+  if (inner_len == 0)
+    return;
+  if (!b->first)
+    buffer_append(b, ",", 1);
+  b->first = 0;
+  buffer_append(b, inner, inner_len);
+}
+
+static void drain(tinyasr_file *f, buffer *b)
+{
+  const char *j;
+  while ((j = tinyasr_file_next(f)) != NULL)
+    append_array(b, j);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_decode(JNIEnv *env, jclass cls,
+    jlong handle, jshortArray pcm, jint count, jstring language)
+{
+  tinyasr_models *m = (tinyasr_models *)(intptr_t)handle;
+  if (m == NULL || pcm == NULL || count < 1)
+    return NULL;
+  jsize avail = (*env)->GetArrayLength(env, pcm);
+  if (count > avail)
+    count = avail;
+  const char *lang = (*env)->GetStringUTFChars(env, language, NULL);
+  if (lang == NULL)
+    return NULL;
+  char err[512] = {0};
+  tinyasr_file *f = tinyasr_file_new(m, lang, 4, err, sizeof err);
+  (*env)->ReleaseStringUTFChars(env, language, lang);
+  if (f == NULL)
+  {
+    LOGE("file_new failed: %s", err);
+    return NULL;
+  }
+  jshort *shorts = malloc((size_t)count * sizeof(jshort));
+  float *floats = malloc((size_t)count * sizeof(float));
+  if (shorts == NULL || floats == NULL)
+  {
+    free(shorts);
+    free(floats);
+    tinyasr_file_free(f);
+    return NULL;
+  }
+  (*env)->GetShortArrayRegion(env, pcm, 0, count, shorts);
+  if ((*env)->ExceptionCheck(env))
+  {
+    free(shorts);
+    free(floats);
+    tinyasr_file_free(f);
+    return NULL;
+  }
+  for (int i = 0; i < count; i++)
+    floats[i] = (float)shorts[i] / 32768.0f;
+  free(shorts);
+
+  buffer b = {0};
+  b.first = 1;
+  buffer_append(&b, "[", 1);
+  for (int off = 0; off < count; off += PUSH_CHUNK)
+  {
+    int n = count - off < PUSH_CHUNK ? count - off : PUSH_CHUNK;
+    tinyasr_file_push(f, floats + off, (size_t)n);
+    drain(f, &b);
+  }
+  tinyasr_file_finish(f);
+  drain(f, &b);
+  buffer_append(&b, "]", 1);
+  free(floats);
+  tinyasr_file_free(f);
+
+  jbyteArray result = NULL;
+  if (!b.failed && b.data != NULL)
+  {
+    result = (*env)->NewByteArray(env, (jsize)b.len);
+    if (result != NULL)
+      (*env)->SetByteArrayRegion(env, result, 0, (jsize)b.len, (const jbyte *)b.data);
+  }
+  free(b.data);
+  return result;
+}

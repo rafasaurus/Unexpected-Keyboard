@@ -18,6 +18,7 @@ public final class HexSpeech
 
   private final Context context;
   private final AssetManager assets;
+  private final TinyAsrEngine tinyAsr;
   private final Object lock = new Object();
   private volatile long handle;
   private int threads;
@@ -29,6 +30,7 @@ public final class HexSpeech
   {
     this.context = context.getApplicationContext();
     assets = this.context.getAssets();
+    tinyAsr = new TinyAsrEngine(this.context);
   }
 
   public static synchronized HexSpeech get(Context context)
@@ -61,8 +63,19 @@ public final class HexSpeech
     }
   }
 
-  public String decode(short[] pcm, int count, String language, long job)
+  /** Loads the engine for [model] and [language] ahead of a dictation. */
+  public boolean prepare(String language, String model)
   {
+    if (use_tinyasr(model, language))
+      return tinyAsr.prepare(normalizeLanguage(language));
+    load();
+    return isLoaded();
+  }
+
+  public String decode(short[] pcm, int count, String language, long job, String model)
+  {
+    if (use_tinyasr(model, language))
+      return tinyAsr.decode(pcm, count, normalizeLanguage(language));
     synchronized (lock)
     {
       if (handle == 0)
@@ -83,6 +96,13 @@ public final class HexSpeech
         scheduleReleaseLocked();
       }
     }
+  }
+
+  /** Whether [model] is tinyasr and it has a bundled model for [language]. */
+  public static boolean use_tinyasr(String model, String language)
+  {
+    return "tinyasr".equals(model)
+        && TinyAsrEngine.supports(normalizeLanguage(language));
   }
 
   /** Whisper's code for [language], "auto" when none was chosen. */

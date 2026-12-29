@@ -20,8 +20,8 @@ android {
     applicationId = "com.rafael.unexpectedkeyboard.hex"
     minSdk = 21
     targetSdk { version = release(36) }
-    versionCode = 63
-    versionName = "2.1.2"
+    versionCode = 64
+    versionName = "2.2.0"
 
     ndk {
       abiFilters += "arm64-v8a"
@@ -39,6 +39,7 @@ android {
       res.srcDirs("res", "build/generated-resources")
       assets.srcDirs("assets")
       jniLibs.srcDir(layout.buildDirectory.dir("hexspeech-jniLibs"))
+      jniLibs.srcDir(layout.buildDirectory.dir("tinyasr-jniLibs"))
     }
 
     named("test") {
@@ -152,6 +153,48 @@ val buildHexspeech by tasks.registering(Exec::class) {
   )
 }
 
+// tinyasr (Rust, cpp/tinyasr) built for arm64-v8a by the user-local rustup toolchain, then linked into a
+// JNI library with our tinyasr_jni.c bridge.
+val rustCargo = File(System.getProperty("user.home"), ".local/cargo/bin/cargo")
+val tinyasrRustDir = layout.buildDirectory.dir("tinyasr-rust")
+val tinyasrJniLibsDir = layout.buildDirectory.dir("tinyasr-jniLibs")
+val ndkBinDir = ndkDir.resolve("toolchains/llvm/prebuilt/linux-x86_64/bin")
+
+val buildTinyAsrRust by tasks.registering(Exec::class) {
+  description = "Builds libtinyasr.a for arm64-v8a"
+  workingDir = projectDir.resolve("cpp/tinyasr")
+  inputs.dir(projectDir.resolve("cpp/tinyasr/src"))
+  inputs.file(projectDir.resolve("cpp/tinyasr/Cargo.toml"))
+  outputs.file(tinyasrRustDir.map { it.file("aarch64-linux-android/release/libtinyasr.a") })
+  environment("RUSTUP_HOME", File(System.getProperty("user.home"), ".local/rustup").absolutePath)
+  environment("CARGO_HOME", File(System.getProperty("user.home"), ".local/cargo").absolutePath)
+  environment("CARGO_TARGET_DIR", tinyasrRustDir.get().asFile.absolutePath)
+  commandLine(rustCargo.absolutePath, "build", "--release", "--features", "c-api",
+      "--target", "aarch64-linux-android")
+}
+
+val buildTinyAsrJni by tasks.registering(Exec::class) {
+  description = "Builds libtinyasrjni.so for arm64-v8a"
+  dependsOn(buildTinyAsrRust)
+  inputs.file(projectDir.resolve("cpp/tinyasr/tinyasr_jni.c"))
+  inputs.dir(projectDir.resolve("cpp/tinyasr/include"))
+  val output = tinyasrJniLibsDir.get().asFile.resolve("arm64-v8a/libtinyasrjni.so")
+  output.parentFile.mkdirs()
+  outputs.file(output)
+  val javaHome = System.getProperty("java.home")
+  commandLine(
+    ndkBinDir.resolve("aarch64-linux-android21-clang").absolutePath,
+    "-O2", "-fPIC", "-shared",
+    "-I", projectDir.resolve("cpp/tinyasr/include").absolutePath,
+    "-I", "$javaHome/include",
+    "-I", "$javaHome/include/linux",
+    projectDir.resolve("cpp/tinyasr/tinyasr_jni.c").absolutePath,
+    tinyasrRustDir.get().asFile.resolve("aarch64-linux-android/release/libtinyasr.a").absolutePath,
+    "-o", output.absolutePath,
+    "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"
+  )
+}
+
 val buildKeyboardFont by tasks.registering(Exec::class) {
   val `in` = projectDir.resolve("srcs/special_font")
   val out = layout.projectDirectory.file("assets/special_font.ttf")
@@ -237,7 +280,7 @@ val copyLayoutDefinitions by tasks.registering(Copy::class) {
 }
 
 tasks.named("preBuild") {
-  dependsOn(initDebugKeystore, copyRawQwertyUS, copyLayoutDefinitions, buildHexspeech)
+  dependsOn(initDebugKeystore, copyRawQwertyUS, copyLayoutDefinitions, buildHexspeech, buildTinyAsrJni)
   // 'mustRunAfter' defines ordering between tasks (which is required by
   // Gradle) but doesn't create a dependency. These rules update files that are
   // checked in the repository that don't need to be updated during regular

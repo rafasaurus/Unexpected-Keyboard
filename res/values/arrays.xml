@@ -48,6 +48,14 @@
     <item>@string/pref_theme_e_epaperblack</item>
     <item>@string/pref_theme_e_dracula</item>
   </string-array>
+  <string-array name="pref_voice_model_entries">
+    <item>@string/pref_voice_model_e_whisper</item>
+    <item>@string/pref_voice_model_e_tinyasr</item>
+  </string-array>
+  <string-array name="pref_voice_model_values">
+    <item>whisper_tiny</item>
+    <item>tinyasr</item>
+  </string-array>
   <string-array name="pref_theme_values">
     <item>system</item>
     <item>dark</item>

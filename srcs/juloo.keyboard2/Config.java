@@ -80,6 +80,8 @@ public final class Config
   public boolean voice_bar;
   /** Dictate in the language of the current keyboard layout. */
   public boolean voice_follow_layout;
+  /** Speech engine: "whisper_tiny" or "tinyasr". */
+  public String voice_model;
 
   // Dynamically set
   /** Configuration options implied by the connected editor. */
@@ -203,6 +205,7 @@ public final class Config
     space_bar_auto_complete = _prefs.getBoolean("space_bar_auto_complete", false);
     voice_bar = _prefs.getBoolean("voice_bar", true);
     voice_follow_layout = _prefs.getBoolean("voice_follow_layout", true);
+    voice_model = _prefs.getString("voice_model", "whisper_tiny");
     physical_keyboard_hide = _prefs.getString("physical_keyboard_behavior", "hide").equals("hide");
     float screen_width_dp = dm.widthPixels / dm.density;
     wide_screen = screen_width_dp >= WIDE_DEVICE_THRESHOLD;

@@ -153,6 +153,9 @@
     <string name="clipboard_remove_confirmed">Yes</string>
     <string name="toast_no_voice_input">No voice typing app installed</string>
     <string name="pref_category_voice" tools:ignore="MissingTranslation">Voice input</string>
+    <string name="pref_voice_model_title" tools:ignore="MissingTranslation">Speech model</string>
+    <string name="pref_voice_model_e_whisper" tools:ignore="MissingTranslation">Whisper tiny (multilingual)</string>
+    <string name="pref_voice_model_e_tinyasr" tools:ignore="MissingTranslation">TinyASR (Armenian, English, Russian)</string>
     <string name="pref_voice_bar_title" tools:ignore="MissingTranslation">Show voice bar</string>
     <string name="pref_voice_bar_summary" tools:ignore="MissingTranslation">Microphone button, waveform and cancel button above the keyboard</string>
     <string name="pref_voice_follow_layout_title" tools:ignore="MissingTranslation">Follow keyboard layout language</string>
