@@ -8,10 +8,12 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.zip.GZIPInputStream;
 import juloo.cdict.Cdict;
 import juloo.keyboard2.Logs;
 import juloo.keyboard2.Utils;
@@ -92,6 +94,9 @@ public final class Dictionaries
   static Dictionaries _instance = null;
 
   static final String PREF_INSTALLED_DICTS = "installed";
+  static final String PREF_BUNDLED_SEEN = "bundled_seen";
+  /** Dictionaries shipped in the APK under assets/dictionaries, gzip-compressed. */
+  static final String BUNDLED_DIR = "dictionaries";
 
   Dictionaries(Context ctx)
   {
@@ -99,6 +104,55 @@ public final class Dictionaries
     _installed_dictionaries = new HashSet();
     _loaded_dictionaries = new TreeMap<String, Cdict[]>();
     load_prefs();
+    preinstall_bundled();
+  }
+
+  /** Installs the dictionaries bundled in the APK once each, so they work offline. A dictionary
+      the user removes later is not installed again ([PREF_BUNDLED_SEEN]). */
+  void preinstall_bundled()
+  {
+    if (_shared_prefs == null)
+      return;
+    Set<String> seen = _shared_prefs.getStringSet(PREF_BUNDLED_SEEN, null);
+    Set<String> seen_new = seen == null ? new HashSet<String>() : new HashSet<String>(seen);
+    boolean changed = false;
+    try
+    {
+      String[] assets = _context.getAssets().list(BUNDLED_DIR);
+      if (assets == null)
+        return;
+      for (String asset : assets)
+      {
+        if (!asset.endsWith(".dict"))
+          continue;
+        String dict_name = asset.substring(0, asset.length() - ".dict".length());
+        if (seen_new.contains(dict_name))
+          continue;
+        try
+        {
+          byte[] data;
+          try (InputStream inp = new GZIPInputStream(
+              _context.getAssets().open(BUNDLED_DIR + "/" + asset)))
+          {
+            data = Utils.read_all_bytes(inp);
+          }
+          Cdict.of_bytes(data); // Check that the dictionary can load.
+          install(dict_name, data);
+          seen_new.add(dict_name);
+          changed = true;
+        }
+        catch (Exception e)
+        {
+          Logs.exn("Bundled dictionary " + dict_name, e);
+        }
+      }
+    }
+    catch (IOException e)
+    {
+      Logs.exn("Bundled dictionaries", e);
+    }
+    if (changed)
+      _shared_prefs.edit().putStringSet(PREF_BUNDLED_SEEN, seen_new).commit();
   }
 
   void load_prefs()
