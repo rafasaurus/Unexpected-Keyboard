@@ -71,5 +71,6 @@
   <PreferenceCategory android:title="@string/pref_category_voice">
     <CheckBoxPreference android:key="voice_bar" android:title="@string/pref_voice_bar_title" android:summary="@string/pref_voice_bar_summary" android:defaultValue="true"/>
     <CheckBoxPreference android:key="voice_follow_layout" android:title="@string/pref_voice_follow_layout_title" android:summary="@string/pref_voice_follow_layout_summary" android:defaultValue="true"/>
+    <juloo.keyboard2.prefs.LayoutLanguageMapPreference android:key="voice_layout_map" android:title="@string/pref_voice_layout_map_title" android:summary="@string/pref_voice_layout_map_none" android:dependency="voice_follow_layout" android:persistent="false"/>
   </PreferenceCategory>
 </PreferenceScreen>

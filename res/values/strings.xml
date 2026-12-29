@@ -156,6 +156,11 @@
     <string name="pref_voice_bar_summary" tools:ignore="MissingTranslation">Microphone button, waveform and cancel button above the keyboard</string>
     <string name="pref_voice_follow_layout_title" tools:ignore="MissingTranslation">Follow keyboard layout language</string>
     <string name="pref_voice_follow_layout_summary" tools:ignore="MissingTranslation">Dictate in the language of the selected layout (English, Русский, Հայերեն)</string>
+    <string name="pref_voice_layout_map_title" tools:ignore="MissingTranslation">Layout language mapping</string>
+    <string name="pref_voice_layout_map_summary" tools:ignore="MissingTranslation">Current layout: %1$s → %2$s</string>
+    <string name="pref_voice_layout_map_none" tools:ignore="MissingTranslation">No current layout</string>
+    <string name="pref_voice_layout_map_item" tools:ignore="MissingTranslation">%1$s → %2$s</string>
+    <string name="pref_voice_layout_map_item_current" tools:ignore="MissingTranslation">%1$s → %2$s  (current layout)</string>
     <string name="voice_bar_start" tools:ignore="MissingTranslation">Start voice input</string>
     <string name="voice_bar_finish" tools:ignore="MissingTranslation">Finish voice input</string>
     <string name="voice_bar_cancel" tools:ignore="MissingTranslation">Cancel voice input</string>

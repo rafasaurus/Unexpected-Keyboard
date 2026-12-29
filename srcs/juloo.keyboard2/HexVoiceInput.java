@@ -9,6 +9,7 @@ import android.media.MediaRecorder;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.inputmethod.InputConnection;
 import androidx.core.content.ContextCompat;
@@ -296,6 +297,8 @@ public final class HexVoiceInput
     volatile long decodeJob;
     volatile boolean stopRequested;
     volatile boolean cancelled;
+    /** When the waveform last got a level; Hex's recorder meters every 75 ms. */
+    long lastLevelAt;
 
     SessionRun(String language)
     {
@@ -490,20 +493,26 @@ public final class HexVoiceInput
               throw new IOException("AudioRecord read failed: " + read);
             }
             boolean full;
-            double energy = 0;
-            for (int i = 0; i < read; i++)
-            {
-              double sample = frame[i] / 32768.0;
-              energy += sample * sample;
-            }
-            float rms = (float) Math.sqrt(energy / read);
             synchronized (lock)
             {
               if (cancelled || stopRequested)
                 break;
               full = !buffer.append(frame, 0, read) || buffer.isFull();
             }
-            postLevel(this, rms);
+            // Same cadence as Hex's recorder: meter at most every 75 ms, so the waveform's dot wave moves
+            // and scrolls at the original's speed.
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastLevelAt >= 75)
+            {
+              lastLevelAt = now;
+              double energy = 0;
+              for (int i = 0; i < read; i++)
+              {
+                double sample = frame[i] / 32768.0;
+                energy += sample * sample;
+              }
+              postLevel(this, (float) Math.sqrt(energy / read));
+            }
             frameIndex++;
             if (frameIndex == 1 || frameIndex % 50 == 0)
               Log.i(TAG, "audio_frames=" + frameIndex);
