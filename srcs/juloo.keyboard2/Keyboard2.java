@@ -437,7 +437,7 @@ public class Keyboard2 extends InputMethodService
     _voicePushToTalkActive = false;
     if (_hexVoiceInput.isActive())
     {
-      run_voice_action(() -> _hexVoiceInput.toggle(voice_language()));
+      run_voice_action(() -> _hexVoiceInput.toggle(voice_language(), _config.voice_streaming));
       return;
     }
     if (!has_record_audio_permission())
@@ -449,13 +449,13 @@ public class Keyboard2 extends InputMethodService
       return;
     }
     _startVoiceAfterPermission = false;
-    run_voice_action(() -> _hexVoiceInput.start(voice_language()));
+    run_voice_action(() -> _hexVoiceInput.start(voice_language(), _config.voice_streaming));
   }
 
   private void start_voice_input()
   {
     _voicePushToTalkActive = false;
-    run_voice_action(() -> _hexVoiceInput.start(voice_language()));
+    run_voice_action(() -> _hexVoiceInput.start(voice_language(), _config.voice_streaming));
   }
 
   private void start_voice_hold()
@@ -474,7 +474,7 @@ public class Keyboard2 extends InputMethodService
       return;
     }
     run_voice_action(() -> {
-      _hexVoiceInput.start(voice_language());
+      _hexVoiceInput.start(voice_language(), _config.voice_streaming);
       _voicePushToTalkActive = true;
     });
   }

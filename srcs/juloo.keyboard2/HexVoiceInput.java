@@ -87,8 +87,9 @@ public final class HexVoiceInput
     }
   }
 
-  /** [language] is a language code, or a comma-separated candidate list for automatic detection. */
-  public void start(String language)
+  /** [language] is a language code, or a comma-separated candidate list for automatic detection.
+      [streaming] shows words live while talking; off decodes everything after the recording stops. */
+  public void start(String language, boolean streaming)
   {
     synchronized (lock)
     {
@@ -100,9 +101,10 @@ public final class HexVoiceInput
           Manifest.permission.RECORD_AUDIO)
           != PackageManager.PERMISSION_GRANTED)
         throw new SecurityException("Microphone permission is not granted");
-      SessionRun run = new SessionRun(language);
+      SessionRun run = new SessionRun(language, streaming);
       activeRun = run;
-      Log.i(TAG, "voice_start_requested language=" + HexSpeech.normalizeLanguage(language));
+      Log.i(TAG, "voice_start_requested language=" + HexSpeech.normalizeLanguage(language)
+          + " streaming=" + streaming);
       postState(run, State.CONNECTING);
       executor.execute(run);
     }
@@ -123,7 +125,7 @@ public final class HexVoiceInput
   }
 
   /** Stops an active session (decoding what was said), else starts one in [language]. */
-  public void toggle(String language)
+  public void toggle(String language, boolean streaming)
   {
     boolean active;
     synchronized (lock)
@@ -133,7 +135,7 @@ public final class HexVoiceInput
     if (active)
       stop();
     else
-      start(language);
+      start(language, streaming);
   }
 
   /** Stops an active session from any thread, discarding its audio and result. */
@@ -301,6 +303,7 @@ public final class HexVoiceInput
   private final class SessionRun implements Runnable
   {
     final String language;
+    final boolean streaming;
     final PcmBuffer buffer = new PcmBuffer(MAX_SAMPLES);
     final Object recorderLock = new Object();
 
@@ -310,9 +313,10 @@ public final class HexVoiceInput
     /** When the waveform last got a level; Hex's recorder meters every 75 ms. */
     long lastLevelAt;
 
-    SessionRun(String language)
+    SessionRun(String language, boolean streaming)
     {
       this.language = HexSpeech.normalizeLanguage(language);
+      this.streaming = streaming;
     }
 
     @Override
@@ -366,25 +370,28 @@ public final class HexVoiceInput
       }
 
       TinyAsrEngine.Stream stream = null;
-      try
+      if (streaming)
       {
-        stream = speech.stream_start(language);
-      }
-      catch (Throwable error)
-      {
-        Log.e(TAG, "Failed to start voice input", error);
-      }
-      if (cancelled)
-      {
-        if (stream != null)
-          stream.cancel();
-        return;
-      }
-      if (stream == null)
-      {
-        Log.e(TAG, "Failed to load speech model");
-        terminate(this, "Failed to load speech model");
-        return;
+        try
+        {
+          stream = speech.stream_start(language);
+        }
+        catch (Throwable error)
+        {
+          Log.e(TAG, "Failed to start voice input", error);
+        }
+        if (cancelled)
+        {
+          if (stream != null)
+            stream.cancel();
+          return;
+        }
+        if (stream == null)
+        {
+          Log.e(TAG, "Failed to load speech model");
+          terminate(this, "Failed to load speech model");
+          return;
+        }
       }
 
       String recorderFailure = null;
@@ -396,7 +403,8 @@ public final class HexVoiceInput
       {
         if (cancelled)
         {
-          stream.cancel();
+          if (stream != null)
+            stream.cancel();
           return;
         }
         if (stopRequested)
@@ -406,12 +414,14 @@ public final class HexVoiceInput
       }
       if (cancelled)
       {
-        stream.cancel();
+        if (stream != null)
+          stream.cancel();
         return;
       }
       if (recorderFailure != null)
       {
-        stream.cancel();
+        if (stream != null)
+          stream.cancel();
         Log.e(TAG, "Recorder failed: " + recorderFailure);
         terminate(this, recorderFailure);
         return;
@@ -427,29 +437,49 @@ public final class HexVoiceInput
       }
       if (count < 0)
       {
-        stream.cancel();
+        if (stream != null)
+          stream.cancel();
         return;
       }
       if (count == 0)
       {
-        stream.cancel();
+        if (stream != null)
+          stream.cancel();
         Log.i(TAG, "voice_empty_audio");
         terminate(this, null);
         return;
       }
 
       postState(this, State.FINISHING);
-      Log.i(TAG, "voice_stream_finish samples=" + count);
       String text = null;
-      try
+      if (streaming)
       {
-        if (!cancelled)
-          text = stream.finish();
+        Log.i(TAG, "voice_stream_finish samples=" + count);
+        try
+        {
+          if (!cancelled)
+            text = stream.finish();
+        }
+        catch (Throwable error)
+        {
+          if (!cancelled)
+            Log.e(TAG, "Speech decode failed", error);
+        }
       }
-      catch (Throwable error)
+      else
       {
-        if (!cancelled)
-          Log.e(TAG, "Speech decode failed", error);
+        short[] pcm = buffer.toArray();
+        Log.i(TAG, "voice_decode_start samples=" + count);
+        try
+        {
+          if (!cancelled)
+            text = speech.decode(pcm, count, language, 0L);
+        }
+        catch (Throwable error)
+        {
+          if (!cancelled)
+            Log.e(TAG, "Speech decode failed", error);
+        }
       }
       if (cancelled)
         return;
@@ -529,21 +559,24 @@ public final class HexVoiceInput
               full = !buffer.append(frame, 0, read) || buffer.isFull();
             }
             // Feed the live stream in 200 ms chunks so words show up while talking.
-            if (streamChunkLen + read > STREAM_CHUNK_SAMPLES)
+            if (stream != null)
             {
-              String live = stream.push(streamChunk, 0, streamChunkLen);
-              if (live != null)
-                postComposing(this, live);
-              streamChunkLen = 0;
-            }
-            System.arraycopy(frame, 0, streamChunk, streamChunkLen, read);
-            streamChunkLen += read;
-            if (streamChunkLen >= STREAM_CHUNK_SAMPLES)
-            {
-              String live = stream.push(streamChunk, 0, streamChunkLen);
-              if (live != null)
-                postComposing(this, live);
-              streamChunkLen = 0;
+              if (streamChunkLen + read > STREAM_CHUNK_SAMPLES)
+              {
+                String live = stream.push(streamChunk, 0, streamChunkLen);
+                if (live != null)
+                  postComposing(this, live);
+                streamChunkLen = 0;
+              }
+              System.arraycopy(frame, 0, streamChunk, streamChunkLen, read);
+              streamChunkLen += read;
+              if (streamChunkLen >= STREAM_CHUNK_SAMPLES)
+              {
+                String live = stream.push(streamChunk, 0, streamChunkLen);
+                if (live != null)
+                  postComposing(this, live);
+                streamChunkLen = 0;
+              }
             }
             // Same cadence as Hex's recorder: meter at most every 75 ms, so the waveform's dot wave moves
             // and scrolls at the original's speed.
@@ -573,7 +606,7 @@ public final class HexVoiceInput
         {
           Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);
         }
-        if (!cancelled && streamChunkLen > 0)
+        if (stream != null && !cancelled && streamChunkLen > 0)
         {
           String live = stream.push(streamChunk, 0, streamChunkLen);
           if (live != null)

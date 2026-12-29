@@ -80,6 +80,8 @@ public final class Config
   public boolean physical_keyboard_hide;
   /** Show the voice bar above the keyboard. */
   public boolean voice_bar;
+  /** Show words live while talking (streaming); off decodes after the recording stops. */
+  public boolean voice_streaming;
   /** Language source: "auto" (detect among voice_languages) or "layout" (layout mapping). */
   public String voice_language_mode;
   /** Language codes considered in "auto" mode. */
@@ -206,6 +208,7 @@ public final class Config
     clipboard_history_duration = Integer.parseInt(_prefs.getString("clipboard_history_duration", "5"));
     space_bar_auto_complete = _prefs.getBoolean("space_bar_auto_complete", false);
     voice_bar = _prefs.getBoolean("voice_bar", true);
+    voice_streaming = _prefs.getBoolean("voice_streaming", true);
     voice_language_mode = _prefs.getString("voice_language_mode", "auto");
     Set<String> voice_langs = _prefs.getStringSet("voice_languages", null);
     if (voice_langs == null)
