@@ -3,12 +3,15 @@
  * UTF-8 JSON array of tinyasr's word events ({"text": ...}) for TinyAsrEngine to join. */
 #include <jni.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <android/log.h>
 #include "tinyasr.h"
+#include "tinylid.h"
 
 #define TAG "TinyAsrJni"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 #define PUSH_CHUNK 16000
@@ -169,5 +172,126 @@ Java_juloo_keyboard2_voice_TinyAsrNative_decode(JNIEnv *env, jclass cls,
       (*env)->SetByteArrayRegion(env, result, 0, (jsize)b.len, (const jbyte *)b.data);
   }
   free(b.data);
+  return result;
+}
+
+static uint8_t *read_file(const char *path, size_t *len_out)
+{
+  FILE *f = fopen(path, "rb");
+  if (f == NULL)
+    return NULL;
+  if (fseek(f, 0, SEEK_END) != 0)
+  {
+    fclose(f);
+    return NULL;
+  }
+  long len = ftell(f);
+  if (len < 0)
+  {
+    fclose(f);
+    return NULL;
+  }
+  rewind(f);
+  uint8_t *data = malloc((size_t)len);
+  if (data == NULL)
+  {
+    fclose(f);
+    return NULL;
+  }
+  if (fread(data, 1, (size_t)len, f) != (size_t)len)
+  {
+    fclose(f);
+    free(data);
+    return NULL;
+  }
+  fclose(f);
+  *len_out = (size_t)len;
+  return data;
+}
+
+JNIEXPORT jlong JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_lidLoad(JNIEnv *env, jclass cls,
+    jstring lid_path, jstring vad_path)
+{
+  const char *lp = (*env)->GetStringUTFChars(env, lid_path, NULL);
+  const char *vp = (*env)->GetStringUTFChars(env, vad_path, NULL);
+  TinylidModel *m = NULL;
+  if (lp != NULL)
+  {
+    size_t len = 0;
+    uint8_t *bytes = read_file(lp, &len);
+    if (bytes != NULL)
+    {
+      m = tinylid_load(bytes, len);
+      free(bytes);
+    }
+  }
+  if (m != NULL && vp != NULL)
+  {
+    size_t vlen = 0;
+    uint8_t *vbytes = read_file(vp, &vlen);
+    if (vbytes != NULL)
+    {
+      if (tinylid_set_vad(m, vbytes, vlen) != 0)
+        LOGE("tinylid_set_vad failed");
+      free(vbytes);
+    }
+    else
+    {
+      LOGE("cannot read VAD file");
+    }
+  }
+  if (m == NULL)
+    LOGE("tinylid_load failed");
+  if (lp != NULL)
+    (*env)->ReleaseStringUTFChars(env, lid_path, lp);
+  if (vp != NULL)
+    (*env)->ReleaseStringUTFChars(env, vad_path, vp);
+  return (jlong)(intptr_t)m;
+}
+
+JNIEXPORT void JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_lidFree(JNIEnv *env, jclass cls, jlong handle)
+{
+  tinylid_free((TinylidModel *)(intptr_t)handle);
+}
+
+JNIEXPORT jstring JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_lidDetect(JNIEnv *env, jclass cls,
+    jlong handle, jshortArray pcm, jint count, jstring candidates)
+{
+  TinylidModel *m = (TinylidModel *)(intptr_t)handle;
+  if (m == NULL || pcm == NULL || count < 1 || candidates == NULL)
+    return NULL;
+  jsize avail = (*env)->GetArrayLength(env, pcm);
+  if (count > avail)
+    count = avail;
+  const char *cand = (*env)->GetStringUTFChars(env, candidates, NULL);
+  if (cand == NULL)
+    return NULL;
+  jshort *shorts = malloc((size_t)count * sizeof(jshort));
+  float *floats = malloc((size_t)count * sizeof(float));
+  jstring result = NULL;
+  if (shorts == NULL || floats == NULL)
+    goto done;
+  (*env)->GetShortArrayRegion(env, pcm, 0, count, shorts);
+  if ((*env)->ExceptionCheck(env))
+    goto done;
+  for (int i = 0; i < count; i++)
+    floats[i] = (float)shorts[i] / 32768.0f;
+  char out[64] = {0};
+  float p = 0;
+  int32_t r = tinylid_detect(m, floats, (size_t)count, cand, out, sizeof out, &p);
+  if (r != 1)
+  {
+    LOGE("tinylid_detect returned %d", r);
+    goto done;
+  }
+  LOGI("tinylid_detect language=%s p=%.3f", out, p);
+  result = (*env)->NewStringUTF(env, out);
+done:
+  free(shorts);
+  free(floats);
+  (*env)->ReleaseStringUTFChars(env, candidates, cand);
   return result;
 }

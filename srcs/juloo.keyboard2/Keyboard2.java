@@ -408,11 +408,27 @@ public class Keyboard2 extends InputMethodService
       == PackageManager.PERMISSION_GRANTED;
   }
 
-  /** The dictation language of the current keyboard layout when the option is on, else auto. */
+  /** The dictation language: the layout's code in "layout" mode, else the chosen languages for
+      automatic detection (a comma-separated list, or a single code when only one is chosen). */
   private String voice_language()
   {
-    return VoiceLanguage.resolve(_config.voice_follow_layout,
-        _config.get_current_layout(), _config.layouts, _localeTextLayout);
+    if ("layout".equals(_config.voice_language_mode))
+    {
+      String lang = VoiceLanguage.resolve(true, _config.get_current_layout(),
+          _config.layouts, _localeTextLayout);
+      if (lang != null && !"auto".equals(lang))
+        return lang;
+    }
+    StringBuilder spec = new StringBuilder();
+    for (String code : juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES)
+    {
+      if (!_config.voice_languages.contains(code))
+        continue;
+      if (spec.length() > 0)
+        spec.append(',');
+      spec.append(code);
+    }
+    return spec.length() == 0 ? juloo.keyboard2.voice.TinyAsrEngine.ALL_LANGUAGES_SPEC : spec.toString();
   }
 
   private void toggle_voice_input()
@@ -420,7 +436,7 @@ public class Keyboard2 extends InputMethodService
     _voicePushToTalkActive = false;
     if (_hexVoiceInput.isActive())
     {
-      run_voice_action(() -> _hexVoiceInput.toggle(voice_language(), _config.voice_model));
+      run_voice_action(() -> _hexVoiceInput.toggle(voice_language()));
       return;
     }
     if (!has_record_audio_permission())
@@ -432,13 +448,13 @@ public class Keyboard2 extends InputMethodService
       return;
     }
     _startVoiceAfterPermission = false;
-    run_voice_action(() -> _hexVoiceInput.start(voice_language(), _config.voice_model));
+    run_voice_action(() -> _hexVoiceInput.start(voice_language()));
   }
 
   private void start_voice_input()
   {
     _voicePushToTalkActive = false;
-    run_voice_action(() -> _hexVoiceInput.start(voice_language(), _config.voice_model));
+    run_voice_action(() -> _hexVoiceInput.start(voice_language()));
   }
 
   private void start_voice_hold()
@@ -457,7 +473,7 @@ public class Keyboard2 extends InputMethodService
       return;
     }
     run_voice_action(() -> {
-      _hexVoiceInput.start(voice_language(), _config.voice_model);
+      _hexVoiceInput.start(voice_language());
       _voicePushToTalkActive = true;
     });
   }

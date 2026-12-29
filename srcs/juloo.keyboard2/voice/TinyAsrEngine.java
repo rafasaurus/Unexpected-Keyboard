@@ -8,6 +8,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -17,10 +18,12 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** On-device speech recognition with tinyasr (models bundled under assets/tinyasr; AGP decompresses
-    the .gz files when packaging, so the APK's assets are the raw .tzf/.onnx files). The models are
-    copied to private storage once and loaded lazily; one language group is kept loaded at a time and
-    released after two minutes without a decode. */
+/** On-device speech recognition with tinyasr (the only speech model). Models are bundled under
+    assets/tinyasr (gzip sources in the repo; AGP decompresses them when packaging, so the APK's
+    assets are the raw .tzf/.onnx/.bin files). They are copied to private storage once and loaded
+    lazily; one language model is kept loaded at a time and released after two minutes without a
+    decode. With several candidate languages, tinylid (bundled with tinyasr) detects which one is
+    spoken before the tinyasr decode. */
 public final class TinyAsrEngine
 {
   private static final String TAG = "Unexpected/TinyASR";
@@ -28,16 +31,23 @@ public final class TinyAsrEngine
   private static final String ASSET_DIR = "tinyasr";
   private static final String VAD_ASSET = "silero_vad.onnx";
   private static final long VAD_SIZE = 2204103L;
+  private static final String TINYLID_ASSET = "tinylid.bin";
+  private static final long TINYLID_SIZE = 4443098L;
   private static final String EN_RU_UK_ASSET = "en-ru-uk.tzf";
   private static final long EN_RU_UK_SIZE = 38257705L;
   private static final String KA_HY_ASSET = "ka-hy.tzf";
   private static final long KA_HY_SIZE = 41183471L;
+
+  /** Languages the bundled tinyasr models cover, in the order automatic detection lists them. */
+  public static final String[] LANGUAGES = { "en", "ru", "uk", "hy", "ka" };
+  public static final String ALL_LANGUAGES_SPEC = "en,ru,uk,hy,ka";
 
   private final Context _context;
   private final AssetManager _assets;
   private final Object _lock = new Object();
   private long _handle;
   private String _loaded_asset;
+  private long _lid_handle;
   private ScheduledExecutorService _scheduler;
   private ScheduledFuture<?> _pending_release;
   private long _release_generation;
@@ -48,7 +58,7 @@ public final class TinyAsrEngine
     _assets = _context.getAssets();
   }
 
-  /** The small bundled model covering [language], or null when tinyasr has no model for it. */
+  /** The bundled model covering [language], or null when tinyasr has no model for it. */
   static String model_asset(String language)
   {
     if (language == null)
@@ -74,23 +84,60 @@ public final class TinyAsrEngine
     return KA_HY_ASSET.equals(asset) ? KA_HY_SIZE : EN_RU_UK_SIZE;
   }
 
-  /** Loads the model for [language] ahead of a dictation. Call from a worker thread. */
-  public boolean prepare(String language)
+  /** Parses a language spec: one code, or a comma-separated candidate list for automatic detection. */
+  static String[] candidates_of(String spec)
+  {
+    String normalized = HexSpeech.normalizeLanguage(spec);
+    if ("auto".equals(normalized))
+      return LANGUAGES.clone();
+    LinkedHashSet<String> out = new LinkedHashSet<String>();
+    for (String code : normalized.split(","))
+      if (supports(code))
+        out.add(code);
+    if (out.isEmpty())
+      return LANGUAGES.clone();
+    return out.toArray(new String[out.size()]);
+  }
+
+  /** Loads the engine ahead of a dictation: the one model for a single code, else the language
+      detector. Call from a worker thread. */
+  public boolean prepare(String language_spec)
   {
     synchronized (_lock)
     {
-      if (!ensure_loaded_locked(language))
-        return false;
-      schedule_release_locked();
-      return true;
+      String[] candidates = candidates_of(language_spec);
+      boolean ok = candidates.length == 1
+          ? ensure_loaded_locked(candidates[0])
+          : ensure_lid_locked();
+      if (ok)
+        schedule_release_locked();
+      return ok;
     }
   }
 
-  /** Transcribes [pcm] (16 kHz mono shorts) in [language]; null on failure. */
-  public String decode(short[] pcm, int count, String language)
+  /** Transcribes [pcm] (16 kHz mono shorts) in the given language spec; null on failure. */
+  public String decode(short[] pcm, int count, String language_spec)
   {
     synchronized (_lock)
     {
+      String[] candidates = candidates_of(language_spec);
+      String language;
+      if (candidates.length == 1)
+      {
+        language = candidates[0];
+      }
+      else
+      {
+        if (!ensure_lid_locked())
+          return null;
+        language = TinyAsrNative.lidDetect(_lid_handle, pcm, count, join(candidates));
+        if (language == null || !contains(candidates, language))
+        {
+          Log.w(TAG, "Language detection failed for " + language_spec);
+          return null;
+        }
+        Log.i(TAG, "Detected language=" + language);
+      }
       if (!ensure_loaded_locked(language))
         return null;
       byte[] json = TinyAsrNative.decode(_handle, pcm, count, language);
@@ -132,6 +179,50 @@ public final class TinyAsrEngine
     return out.toString().trim();
   }
 
+  private static String join(String[] values)
+  {
+    StringBuilder out = new StringBuilder();
+    for (String value : values)
+    {
+      if (out.length() > 0)
+        out.append(',');
+      out.append(value);
+    }
+    return out.toString();
+  }
+
+  private static boolean contains(String[] values, String value)
+  {
+    for (String candidate : values)
+      if (candidate.equalsIgnoreCase(value))
+        return true;
+    return false;
+  }
+
+  private boolean ensure_lid_locked()
+  {
+    if (_lid_handle != 0)
+      return true;
+    try
+    {
+      File vad = extract(VAD_ASSET, VAD_SIZE);
+      File lid = extract(TINYLID_ASSET, TINYLID_SIZE);
+      long handle = TinyAsrNative.lidLoad(lid.getAbsolutePath(), vad.getAbsolutePath());
+      if (handle == 0)
+      {
+        Log.e(TAG, "Failed to load language detector");
+        return false;
+      }
+      _lid_handle = handle;
+      return true;
+    }
+    catch (IOException | RuntimeException | UnsatisfiedLinkError e)
+    {
+      Log.e(TAG, "Failed to prepare language detector", e);
+      return false;
+    }
+  }
+
   private boolean ensure_loaded_locked(String language)
   {
     String asset = model_asset(language);
@@ -139,7 +230,7 @@ public final class TinyAsrEngine
       return false;
     if (_handle != 0 && asset.equals(_loaded_asset))
       return true;
-    free_locked();
+    free_model_locked();
     try
     {
       File vad = extract(VAD_ASSET, VAD_SIZE);
@@ -186,12 +277,20 @@ public final class TinyAsrEngine
     return out;
   }
 
-  private void free_locked()
+  private void free_model_locked()
   {
     if (_handle != 0)
       TinyAsrNative.free(_handle);
     _handle = 0;
     _loaded_asset = null;
+  }
+
+  private void free_locked()
+  {
+    free_model_locked();
+    if (_lid_handle != 0)
+      TinyAsrNative.lidFree(_lid_handle);
+    _lid_handle = 0;
   }
 
   private void schedule_release_locked()

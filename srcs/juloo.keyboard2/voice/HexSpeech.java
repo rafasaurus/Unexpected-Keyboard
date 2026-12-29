@@ -1,36 +1,18 @@
 package juloo.keyboard2.voice;
 
 import android.content.Context;
-import android.content.res.AssetManager;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-import ly.anoma.hex.speech.Whisper;
+import java.util.Locale;
 
+/** On-device speech recognition facade: tinyasr is the only speech model. */
 public final class HexSpeech
 {
-  private static final long IDLE_RELEASE_DELAY_MS = 120000L;
-
   private static HexSpeech instance;
 
-  private final Context context;
-  private final AssetManager assets;
   private final TinyAsrEngine tinyAsr;
-  private final Object lock = new Object();
-  private volatile long handle;
-  private int threads;
-  private ScheduledExecutorService scheduler;
-  private ScheduledFuture<?> pendingRelease;
-  private long releaseGeneration;
 
   private HexSpeech(Context context)
   {
-    this.context = context.getApplicationContext();
-    assets = this.context.getAssets();
-    tinyAsr = new TinyAsrEngine(this.context);
+    tinyAsr = new TinyAsrEngine(context.getApplicationContext());
   }
 
   public static synchronized HexSpeech get(Context context)
@@ -40,152 +22,36 @@ public final class HexSpeech
     return instance;
   }
 
-  public boolean isLoaded()
+  /** Loads the engine for [languages]: one code, or a comma-separated list to detect among. */
+  public boolean prepare(String languages)
   {
-    return handle != 0;
+    return tinyAsr.prepare(languages);
   }
 
-  public void load()
+  /** Transcribes [pcm] in [languages]: one code, or a comma-separated list to detect among. */
+  public String decode(short[] pcm, int count, String languages, long job)
   {
-    synchronized (lock)
-    {
-      if (handle != 0)
-      {
-        scheduleReleaseLocked();
-        return;
-      }
-      long loaded = Whisper.load(assets, null);
-      if (loaded == 0)
-        return;
-      handle = loaded;
-      threads = threadCount();
-      scheduleReleaseLocked();
-    }
+    return tinyAsr.decode(pcm, count, languages);
   }
 
-  /** Loads the engine for [model] and [language] ahead of a dictation. */
-  public boolean prepare(String language, String model)
-  {
-    if (use_tinyasr(model, language))
-      return tinyAsr.prepare(normalizeLanguage(language));
-    load();
-    return isLoaded();
-  }
+  /** tinyasr has no cancellation API; a cancelled decode's result is discarded by the caller. */
+  public void abort(long job) {}
 
-  public String decode(short[] pcm, int count, String language, long job, String model)
-  {
-    if (use_tinyasr(model, language))
-      return tinyAsr.decode(pcm, count, normalizeLanguage(language));
-    synchronized (lock)
-    {
-      if (handle == 0)
-      {
-        load();
-        if (handle == 0)
-          return null;
-      }
-      cancelReleaseLocked();
-      try
-      {
-        byte[] bytes = Whisper.decode(handle, false, pcm, count, threads,
-            normalizeLanguage(language), false, null, job);
-        return bytesToText(bytes);
-      }
-      finally
-      {
-        scheduleReleaseLocked();
-      }
-    }
-  }
-
-  /** Whether [model] is tinyasr and it has a bundled model for [language]. */
-  public static boolean use_tinyasr(String model, String language)
-  {
-    return "tinyasr".equals(model)
-        && TinyAsrEngine.supports(normalizeLanguage(language));
-  }
-
-  /** Whisper's code for [language], "auto" when none was chosen. */
+  /** Lowercase trimmed language code or comma-separated list; "auto" when none. */
   public static String normalizeLanguage(String language)
   {
     if (language == null)
       return "auto";
-    String code = language.trim().toLowerCase(java.util.Locale.ROOT);
-    return code.isEmpty() ? "auto" : code;
-  }
-
-  public void abort(long job)
-  {
-    // Not synchronized: abort must reach the native engine while decode holds lock.
-    Whisper.abort(job);
-  }
-
-  public static String bytesToText(byte[] bytes)
-  {
-    if (bytes == null)
-      return null;
-    return new String(bytes, StandardCharsets.UTF_8).trim();
-  }
-
-  private static int threadCount()
-  {
-    return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
-  }
-
-  private void scheduleReleaseLocked()
-  {
-    cancelReleaseLocked();
-    if (scheduler == null)
+    StringBuilder out = new StringBuilder();
+    for (String part : language.split(","))
     {
-      scheduler = Executors.newSingleThreadScheduledExecutor(new ThreadFactory()
-      {
-        @Override
-        public Thread newThread(Runnable runnable)
-        {
-          Thread thread = new Thread(runnable, "hex-speech-release");
-          thread.setDaemon(true);
-          return thread;
-        }
-      });
+      String code = part.trim().toLowerCase(Locale.ROOT);
+      if (code.isEmpty())
+        continue;
+      if (out.length() > 0)
+        out.append(',');
+      out.append(code);
     }
-    final long generation = ++releaseGeneration;
-    pendingRelease = scheduler.schedule(new Runnable()
-    {
-      @Override
-      public void run()
-      {
-        releaseIfDue(generation);
-      }
-    }, IDLE_RELEASE_DELAY_MS, TimeUnit.MILLISECONDS);
-  }
-
-  private void cancelReleaseLocked()
-  {
-    if (pendingRelease != null)
-    {
-      pendingRelease.cancel(false);
-      pendingRelease = null;
-    }
-  }
-
-  private void releaseIfDue(long generation)
-  {
-    ScheduledExecutorService toShutdown;
-    synchronized (lock)
-    {
-      if (generation != releaseGeneration)
-        return;
-      pendingRelease = null;
-      if (handle != 0)
-      {
-        Whisper.free(handle);
-        handle = 0;
-      }
-      threads = 0;
-      toShutdown = scheduler;
-      scheduler = null;
-    }
-    if (toShutdown != null)
-      toShutdown.shutdown();
+    return out.length() == 0 ? "auto" : out.toString();
   }
 }

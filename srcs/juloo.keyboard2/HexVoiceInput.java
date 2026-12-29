@@ -84,8 +84,8 @@ public final class HexVoiceInput
     }
   }
 
-  /** [language] is a language code or null/empty for auto; [model] picks whisper or tinyasr. */
-  public void start(String language, String model)
+  /** [language] is a language code, or a comma-separated candidate list for automatic detection. */
+  public void start(String language)
   {
     synchronized (lock)
     {
@@ -97,10 +97,9 @@ public final class HexVoiceInput
           Manifest.permission.RECORD_AUDIO)
           != PackageManager.PERMISSION_GRANTED)
         throw new SecurityException("Microphone permission is not granted");
-      SessionRun run = new SessionRun(language, model);
+      SessionRun run = new SessionRun(language);
       activeRun = run;
-      Log.i(TAG, "voice_start_requested language=" + HexSpeech.normalizeLanguage(language)
-          + " model=" + run.model);
+      Log.i(TAG, "voice_start_requested language=" + HexSpeech.normalizeLanguage(language));
       postState(run, State.CONNECTING);
       executor.execute(run);
     }
@@ -120,8 +119,8 @@ public final class HexVoiceInput
     stopRecorder(run);
   }
 
-  /** Stops an active session (decoding what was said), else starts one in [language] and [model]. */
-  public void toggle(String language, String model)
+  /** Stops an active session (decoding what was said), else starts one in [language]. */
+  public void toggle(String language)
   {
     boolean active;
     synchronized (lock)
@@ -131,7 +130,7 @@ public final class HexVoiceInput
     if (active)
       stop();
     else
-      start(language, model);
+      start(language);
   }
 
   /** Stops an active session from any thread, discarding its audio and result. */
@@ -291,7 +290,6 @@ public final class HexVoiceInput
   private final class SessionRun implements Runnable
   {
     final String language;
-    final String model;
     final PcmBuffer buffer = new PcmBuffer(MAX_SAMPLES);
     final Object recorderLock = new Object();
 
@@ -302,10 +300,9 @@ public final class HexVoiceInput
     /** When the waveform last got a level; Hex's recorder meters every 75 ms. */
     long lastLevelAt;
 
-    SessionRun(String language, String model)
+    SessionRun(String language)
     {
       this.language = HexSpeech.normalizeLanguage(language);
-      this.model = model == null ? "whisper_tiny" : model;
     }
 
     @Override
@@ -333,7 +330,7 @@ public final class HexVoiceInput
       boolean loaded;
       try
       {
-        loaded = speech.prepare(language, model);
+        loaded = speech.prepare(language);
       }
       catch (Throwable error)
       {
@@ -414,7 +411,7 @@ public final class HexVoiceInput
       try
       {
         if (!cancelled)
-          text = speech.decode(pcm, count, language, job, model);
+          text = speech.decode(pcm, count, language, job);
       }
       catch (Throwable error)
       {

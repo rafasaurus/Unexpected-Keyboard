@@ -69,9 +69,9 @@
     <ListPreference android:key="clipboard_history_duration" android:title="@string/pref_clipboard_history_duration" android:summary="%s" android:defaultValue="5" android:entries="@array/pref_clipboard_duration_entries" android:entryValues="@array/pref_clipboard_duration_values"/>
   </PreferenceCategory>
   <PreferenceCategory android:title="@string/pref_category_voice">
-    <ListPreference android:key="voice_model" android:title="@string/pref_voice_model_title" android:summary="%s" android:defaultValue="whisper_tiny" android:entries="@array/pref_voice_model_entries" android:entryValues="@array/pref_voice_model_values"/>
+    <ListPreference android:key="voice_language_mode" android:title="@string/pref_voice_language_mode_title" android:summary="%s" android:defaultValue="auto" android:entries="@array/pref_voice_language_mode_entries" android:entryValues="@array/pref_voice_language_mode_values"/>
+    <MultiSelectListPreference android:key="voice_languages" android:title="@string/pref_voice_languages_title" android:summary="@string/pref_voice_languages_summary" android:defaultValue="@array/pref_voice_languages_default" android:entries="@array/pref_voice_languages_entries" android:entryValues="@array/pref_voice_languages_values"/>
     <CheckBoxPreference android:key="voice_bar" android:title="@string/pref_voice_bar_title" android:summary="@string/pref_voice_bar_summary" android:defaultValue="true"/>
-    <CheckBoxPreference android:key="voice_follow_layout" android:title="@string/pref_voice_follow_layout_title" android:summary="@string/pref_voice_follow_layout_summary" android:defaultValue="true"/>
-    <juloo.keyboard2.prefs.LayoutLanguageMapPreference android:key="voice_layout_map" android:title="@string/pref_voice_layout_map_title" android:summary="@string/pref_voice_layout_map_none" android:dependency="voice_follow_layout" android:persistent="false"/>
+    <juloo.keyboard2.prefs.LayoutLanguageMapPreference android:key="voice_layout_map" android:title="@string/pref_voice_layout_map_title" android:summary="@string/pref_voice_layout_map_none" android:persistent="false"/>
   </PreferenceCategory>
 </PreferenceScreen>

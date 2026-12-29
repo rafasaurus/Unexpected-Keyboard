@@ -1,6 +1,6 @@
 package juloo.keyboard2.voice;
 
-/** JNI bridge to the tinyasr static library built from cpp/tinyasr. */
+/** JNI bridge to the tinyasr/tinylid static library built from cpp/tinyasr. */
 final class TinyAsrNative
 {
   static
@@ -17,4 +17,12 @@ final class TinyAsrNative
 
   /** Returns a UTF-8 JSON array of word events ({"text": ...}), or null on failure. */
   static native byte[] decode(long handle, short[] pcm, int count, String language);
+
+  /** Loads tinylid (with the Silero VAD); returns a native handle or 0 on failure. */
+  static native long lidLoad(String lid_path, String vad_path);
+
+  static native void lidFree(long handle);
+
+  /** Returns the detected language code among [candidates], or null. */
+  static native String lidDetect(long handle, short[] pcm, int count, String candidates);
 }

@@ -1,9 +1,8 @@
 package juloo.keyboard2.voice;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -23,16 +22,31 @@ public class TinyAsrSupportTest
   }
 
   @Test
-  public void tinyasrIsUsedOnlyWhenItHasTheLanguage()
+  public void candidatesOfSingleCode()
   {
-    assertTrue(HexSpeech.use_tinyasr("tinyasr", "en"));
-    assertTrue(HexSpeech.use_tinyasr("tinyasr", "ru"));
-    assertTrue(HexSpeech.use_tinyasr("tinyasr", "hy"));
-    assertTrue(HexSpeech.use_tinyasr("tinyasr", " HY "));
-    assertFalse(HexSpeech.use_tinyasr("tinyasr", "auto"));
-    assertFalse(HexSpeech.use_tinyasr("tinyasr", "de"));
-    assertFalse(HexSpeech.use_tinyasr("tinyasr", null));
-    assertFalse(HexSpeech.use_tinyasr("whisper_tiny", "en"));
-    assertFalse(HexSpeech.use_tinyasr(null, "en"));
+    assertArrayEquals(new String[] { "hy" },
+        TinyAsrEngine.candidates_of("hy"));
+    assertArrayEquals(new String[] { "ru" },
+        TinyAsrEngine.candidates_of(" RU "));
+  }
+
+  @Test
+  public void candidatesOfListKeepsOrderAndFiltersUnsupported()
+  {
+    assertArrayEquals(new String[] { "en", "hy" },
+        TinyAsrEngine.candidates_of("EN, hy, de"));
+    assertArrayEquals(new String[] { "ru", "en" },
+        TinyAsrEngine.candidates_of("ru,en"));
+  }
+
+  @Test
+  public void missingSpecFallsBackToAllSupported()
+  {
+    assertArrayEquals(TinyAsrEngine.LANGUAGES,
+        TinyAsrEngine.candidates_of(null));
+    assertArrayEquals(TinyAsrEngine.LANGUAGES,
+        TinyAsrEngine.candidates_of("auto"));
+    assertArrayEquals(TinyAsrEngine.LANGUAGES,
+        TinyAsrEngine.candidates_of("de"));
   }
 }

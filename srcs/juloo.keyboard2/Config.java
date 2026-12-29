@@ -6,8 +6,10 @@ import android.content.res.Resources;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import juloo.cdict.Cdict;
 import juloo.keyboard2.dict.Dictionaries;
 import juloo.keyboard2.prefs.CustomExtraKeysPreference;
@@ -78,10 +80,10 @@ public final class Config
   public boolean physical_keyboard_hide;
   /** Show the voice bar above the keyboard. */
   public boolean voice_bar;
-  /** Dictate in the language of the current keyboard layout. */
-  public boolean voice_follow_layout;
-  /** Speech engine: "whisper_tiny" or "tinyasr". */
-  public String voice_model;
+  /** Language source: "auto" (detect among voice_languages) or "layout" (layout mapping). */
+  public String voice_language_mode;
+  /** Language codes considered in "auto" mode. */
+  public Set<String> voice_languages;
 
   // Dynamically set
   /** Configuration options implied by the connected editor. */
@@ -204,8 +206,15 @@ public final class Config
     clipboard_history_duration = Integer.parseInt(_prefs.getString("clipboard_history_duration", "5"));
     space_bar_auto_complete = _prefs.getBoolean("space_bar_auto_complete", false);
     voice_bar = _prefs.getBoolean("voice_bar", true);
-    voice_follow_layout = _prefs.getBoolean("voice_follow_layout", true);
-    voice_model = _prefs.getString("voice_model", "whisper_tiny");
+    voice_language_mode = _prefs.getString("voice_language_mode", "auto");
+    Set<String> voice_langs = _prefs.getStringSet("voice_languages", null);
+    if (voice_langs == null)
+    {
+      voice_langs = new HashSet<String>();
+      for (String l : res.getStringArray(R.array.pref_voice_languages_default))
+        voice_langs.add(l);
+    }
+    voice_languages = new HashSet<String>(voice_langs);
     physical_keyboard_hide = _prefs.getString("physical_keyboard_behavior", "hide").equals("hide");
     float screen_width_dp = dm.widthPixels / dm.density;
     wide_screen = screen_width_dp >= WIDE_DEVICE_THRESHOLD;

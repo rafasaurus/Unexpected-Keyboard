@@ -20,8 +20,8 @@ android {
     applicationId = "com.rafael.unexpectedkeyboard.hex"
     minSdk = 21
     targetSdk { version = release(36) }
-    versionCode = 64
-    versionName = "2.2.0"
+    versionCode = 65
+    versionName = "2.3.0"
 
     ndk {
       abiFilters += "arm64-v8a"
@@ -38,7 +38,6 @@ android {
       java.srcDirs("srcs/juloo.keyboard2", "vendor/cdict/java/juloo.cdict")
       res.srcDirs("res", "build/generated-resources")
       assets.srcDirs("assets")
-      jniLibs.srcDir(layout.buildDirectory.dir("hexspeech-jniLibs"))
       jniLibs.srcDir(layout.buildDirectory.dir("tinyasr-jniLibs"))
     }
 
@@ -112,46 +111,7 @@ gradle.projectsEvaluated {
     throw GradleException("Git submodules not initialized. Run 'git submodule update --init'")
 }
 
-// AGP allows only one externalNativeBuild path per module, so hexspeech is built by a standalone CMake
-// invocation using the SDK's CMake and Ninja with the NDK toolchain, targeting arm64-v8a like abiFilters.
-val cmakeDir = layout.buildDirectory.dir("hexspeech-cmake")
-val hexspeechJniLibsDir = layout.buildDirectory.dir("hexspeech-jniLibs")
-val sdkCmakeDir = android.sdkDirectory.resolve("cmake/3.22.1")
 val ndkDir = android.ndkDirectory
-
-val configureHexspeech by tasks.registering(Exec::class) {
-  description = "Configures the hexspeech CMake project for arm64-v8a"
-  inputs.dir(projectDir.resolve("cpp/hexspeech"))
-  outputs.dir(cmakeDir)
-  commandLine(
-    sdkCmakeDir.resolve("bin/cmake").absolutePath,
-    "-S", projectDir.resolve("cpp/hexspeech").absolutePath,
-    "-B", cmakeDir.get().asFile.absolutePath,
-    "-G", "Ninja",
-    "-DCMAKE_MAKE_PROGRAM=${sdkCmakeDir.resolve("bin/ninja").absolutePath}",
-    "-DCMAKE_TOOLCHAIN_FILE=${ndkDir.resolve("build/cmake/android.toolchain.cmake").absolutePath}",
-    "-DANDROID_ABI=arm64-v8a",
-    "-DANDROID_PLATFORM=android-21",
-    "-DANDROID_STL=c++_static",
-    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-    // Release: optimized native code without debug logging, for debug and release APKs alike.
-    "-DCMAKE_BUILD_TYPE=Release",
-    "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${hexspeechJniLibsDir.get().asFile.resolve("arm64-v8a").absolutePath}"
-  )
-}
-
-val buildHexspeech by tasks.registering(Exec::class) {
-  description = "Builds libhexspeech.so for arm64-v8a"
-  dependsOn(configureHexspeech)
-  inputs.dir(projectDir.resolve("cpp/hexspeech"))
-  outputs.file(hexspeechJniLibsDir.map { it.file("arm64-v8a/libhexspeech.so") })
-  commandLine(
-    sdkCmakeDir.resolve("bin/cmake").absolutePath,
-    "--build", cmakeDir.get().asFile.absolutePath,
-    "--target", "hexspeech",
-    "--parallel"
-  )
-}
 
 // tinyasr (Rust, cpp/tinyasr) built for arm64-v8a by the user-local rustup toolchain, then linked into a
 // JNI library with our tinyasr_jni.c bridge.
@@ -280,7 +240,7 @@ val copyLayoutDefinitions by tasks.registering(Copy::class) {
 }
 
 tasks.named("preBuild") {
-  dependsOn(initDebugKeystore, copyRawQwertyUS, copyLayoutDefinitions, buildHexspeech, buildTinyAsrJni)
+  dependsOn(initDebugKeystore, copyRawQwertyUS, copyLayoutDefinitions, buildTinyAsrJni)
   // 'mustRunAfter' defines ordering between tasks (which is required by
   // Gradle) but doesn't create a dependency. These rules update files that are
   // checked in the repository that don't need to be updated during regular
