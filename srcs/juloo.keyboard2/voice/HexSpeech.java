@@ -88,9 +88,10 @@ public final class HexSpeech
   /** Whisper's code for [language], "auto" when none was chosen. */
   public static String normalizeLanguage(String language)
   {
-    if (language == null || language.isEmpty())
+    if (language == null)
       return "auto";
-    return language;
+    String code = language.trim().toLowerCase(java.util.Locale.ROOT);
+    return code.isEmpty() ? "auto" : code;
   }
 
   public void abort(long job)

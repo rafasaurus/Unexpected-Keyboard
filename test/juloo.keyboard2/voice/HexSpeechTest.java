@@ -47,5 +47,7 @@ public class HexSpeechTest
     assertEquals("en", HexSpeech.normalizeLanguage("en"));
     assertEquals("ru", HexSpeech.normalizeLanguage("ru"));
     assertEquals("hy", HexSpeech.normalizeLanguage("hy"));
+    assertEquals("auto", HexSpeech.normalizeLanguage("   "));
+    assertEquals("en", HexSpeech.normalizeLanguage(" EN "));
   }
 }

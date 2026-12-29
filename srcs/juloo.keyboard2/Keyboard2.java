@@ -44,6 +44,7 @@ public class Keyboard2 extends InputMethodService
   private Keyboard2View _keyboard_layout_view;
   private CandidatesView _candidates_view;
   private VoiceBarView _voice_bar;
+  private HexVoiceInput.State _voice_state = HexVoiceInput.State.IDLE;
   private Suggestions _suggestions;
   private KeyEventHandler _keyeventhandler;
   /** If not 'null', the layout to use instead of [_config.current_layout]. */
@@ -184,6 +185,7 @@ public class Keyboard2 extends InputMethodService
       @Override
       public void onVoiceCancel() { cancel_voice_input(); }
     });
+    _voice_bar.set_state(_voice_state);
     _voice_bar.set_bar_enabled(_config.voice_bar);
   }
 
@@ -409,19 +411,8 @@ public class Keyboard2 extends InputMethodService
   /** The dictation language of the current keyboard layout when the option is on, else auto. */
   private String voice_language()
   {
-    if (!_config.voice_follow_layout)
-      return "auto";
-    KeyboardData layout = null;
-    int layout_i = _config.get_current_layout();
-    if (layout_i >= _config.layouts.size())
-      layout_i = 0;
-    if (layout_i < _config.layouts.size())
-      layout = _config.layouts.get(layout_i);
-    if (layout == null)
-      layout = _localeTextLayout;
-    if (layout == null || layout.lang == null)
-      return "auto";
-    return layout.lang;
+    return VoiceLanguage.resolve(_config.voice_follow_layout,
+        _config.get_current_layout(), _config.layouts, _localeTextLayout);
   }
 
   private void toggle_voice_input()
@@ -670,15 +661,16 @@ public class Keyboard2 extends InputMethodService
       _keyboard_layout_view.set_voice_input_active(
           state == HexVoiceInput.State.CONNECTING
           || state == HexVoiceInput.State.LISTENING);
+      _voice_state = state;
       _voice_bar.set_state(state);
-      // The bar shows the state, no toast needed while it is visible.
-      if (_config.voice_bar)
-        return;
       if (_voiceStateToast != null)
       {
         _voiceStateToast.cancel();
         _voiceStateToast = null;
       }
+      // The bar shows the state, no toast needed while it is visible.
+      if (_config.voice_bar && _voice_bar.isShown())
+        return;
       int message;
       switch (state)
       {
@@ -707,7 +699,8 @@ public class Keyboard2 extends InputMethodService
 
     public void onVoiceLevel(float rms)
     {
-      _voice_bar.push_level(rms);
+      if (_config.voice_bar && _voice_bar.isShown())
+        _voice_bar.push_level(rms);
     }
 
     public Handler getHandler()

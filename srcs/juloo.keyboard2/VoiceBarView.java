@@ -9,6 +9,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -112,6 +113,15 @@ public final class VoiceBarView extends LinearLayout
 
     _key = new FrameLayout(context);
     _key.setClickable(true);
+    _key.setOnClickListener(new OnClickListener()
+    {
+      @Override
+      public void onClick(View v)
+      {
+        if (_state != HexVoiceInput.State.FINISHING && _listener != null)
+          _listener.onVoiceTap();
+      }
+    });
     _key.setOnTouchListener(new OnTouchListener()
     {
       @Override
@@ -128,6 +138,7 @@ public final class VoiceBarView extends LinearLayout
     _mark.setTextColor(ink);
     _mark.setGravity(Gravity.CENTER);
     _mark.setIncludeFontPadding(false);
+    _mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     _key.addView(_mark, new FrameLayout.LayoutParams(
         FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
@@ -137,12 +148,14 @@ public final class VoiceBarView extends LinearLayout
     _check.setTextColor(ink);
     _check.setGravity(Gravity.CENTER);
     _check.setVisibility(GONE);
+    _check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     _key.addView(_check, new FrameLayout.LayoutParams(
         FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
     _spinner = new ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small);
     _spinner.getIndeterminateDrawable().setTint(ink);
     _spinner.setVisibility(GONE);
+    _spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     int spinnerSize = dp(density, 18);
     _key.addView(_spinner, new FrameLayout.LayoutParams(spinnerSize, spinnerSize, Gravity.CENTER));
 
@@ -189,7 +202,10 @@ public final class VoiceBarView extends LinearLayout
     }
     _scope.setClipBounds(null);
     _cancel.setAlpha(1f);
-    if (idle || !ValueAnimator.areAnimatorsEnabled())
+    if (idle)
+      return;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        && !ValueAnimator.areAnimatorsEnabled())
       return;
     _cancel.setAlpha(0f);
     _reveal = ValueAnimator.ofFloat(0f, 1f);
@@ -285,8 +301,7 @@ public final class VoiceBarView extends LinearLayout
             || _state == HexVoiceInput.State.CONNECTING
             || _state == HexVoiceInput.State.LISTENING))
         {
-          if (_listener != null)
-            _listener.onVoiceTap();
+          v.performClick();
         }
         return true;
       case MotionEvent.ACTION_CANCEL:
@@ -306,6 +321,9 @@ public final class VoiceBarView extends LinearLayout
   @Override
   protected void onDetachedFromWindow()
   {
+    removeCallbacks(_hold);
+    _tracking = false;
+    _held = false;
     if (_reveal != null)
     {
       _reveal.cancel();
@@ -378,7 +396,11 @@ public final class VoiceBarView extends LinearLayout
       float middle = height / 2f;
       for (int x = 0; x < columns; x++)
       {
-        float level = _levels[Math.min(x * LEVELS / columns, LEVELS - 1)];
+        // Right-aligned: the last column shows the newest level.
+        int index = columns >= LEVELS
+            ? x * LEVELS / columns
+            : LEVELS - columns + x;
+        float level = _levels[Math.min(index, LEVELS - 1)];
         float wave = level * (float)Math.sin((x + _tick) * .55f) * 2.65f;
         float cx = (x + .5f) * width / columns;
         for (int y = -3; y <= 3; y++)

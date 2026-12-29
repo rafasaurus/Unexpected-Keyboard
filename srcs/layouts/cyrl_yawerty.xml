@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<keyboard name="ЯВЕРТЫ" script="cyrillic">
+<keyboard name="ЯВЕРТЫ" script="cyrillic" lang="ru">
   <row>
     <key shift="0.5" key0="я" key2="1" key4="loc esc"/>
     <key key0="в" key2="2" key3="!"/>
