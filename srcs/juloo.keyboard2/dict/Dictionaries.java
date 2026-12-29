@@ -41,6 +41,7 @@ public final class Dictionaries
       is not installed or the dictionary couldn't be loaded. */
   public Cdict[] load(String dict_name)
   {
+    ensure_loaded();
     if (_loaded_dictionaries.containsKey(dict_name))
       return _loaded_dictionaries.get(dict_name);
     Cdict[] dict = load_uncached(dict_name);
@@ -48,14 +49,24 @@ public final class Dictionaries
     return dict;
   }
 
-  public Set<String> get_installed() { return _installed_dictionaries; }
+  public Set<String> get_installed()
+  {
+    ensure_loaded();
+    return _installed_dictionaries;
+  }
 
   public void install(String dict_name, byte[] data) throws IOException
   {
-    FileOutputStream outp = _context.openFileOutput(dict_file_name(dict_name),
-        Context.MODE_PRIVATE);
-    outp.write(data);
-    outp.close();
+    ensure_loaded();
+    String file_name = dict_file_name(dict_name);
+    File tmp = _context.getFileStreamPath(file_name + ".tmp");
+    try (FileOutputStream outp = new FileOutputStream(tmp))
+    {
+      outp.write(data);
+      outp.getFD().sync();
+    }
+    if (!tmp.renameTo(_context.getFileStreamPath(file_name)))
+      throw new IOException("Failed to install dictionary " + dict_name);
     set_installed(dict_name);
   }
 
@@ -70,6 +81,7 @@ public final class Dictionaries
       path returned by [get_install_location(dict_name)]. */
   public void set_installed(String dict_name)
   {
+    ensure_loaded();
     _installed_dictionaries.add(dict_name);
     _loaded_dictionaries.remove(dict_name);
     save();
@@ -77,6 +89,7 @@ public final class Dictionaries
 
   public void uninstall(String dict_name)
   {
+    ensure_loaded();
     _context.deleteFile(dict_file_name(dict_name));
     _installed_dictionaries.remove(dict_name);
     _loaded_dictionaries.remove(dict_name);
@@ -103,8 +116,18 @@ public final class Dictionaries
     _context = ctx;
     _installed_dictionaries = new HashSet();
     _loaded_dictionaries = new TreeMap<String, Cdict[]>();
+    ensure_loaded();
+  }
+
+  /** Loads preferences and bundled dictionaries when storage is readable. Called again from the
+      public methods when the first attempt happened during locked boot (prefs unavailable). */
+  void ensure_loaded()
+  {
+    if (_shared_prefs != null)
+      return;
     load_prefs();
-    preinstall_bundled();
+    if (_shared_prefs != null)
+      preinstall_bundled();
   }
 
   /** Installs the dictionaries bundled in the APK once each, so they work offline. A dictionary
