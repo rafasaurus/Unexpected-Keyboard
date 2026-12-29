@@ -31,6 +31,10 @@ android {
     }
   }
 
+  androidResources {
+    noCompress += "bin"
+  }
+
   sourceSets {
     named("main") {
       manifest.srcFile("AndroidManifest.xml")
