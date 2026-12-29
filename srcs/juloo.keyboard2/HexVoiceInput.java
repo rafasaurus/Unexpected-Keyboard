@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicLong;
 import juloo.keyboard2.voice.HexSpeech;
 import juloo.keyboard2.voice.PcmBuffer;
 
@@ -27,6 +28,7 @@ public final class HexVoiceInput
   private static final int SAMPLES_PER_FRAME = 320;
   private static final int PCM_BYTES_PER_FRAME = SAMPLES_PER_FRAME * 2;
   private static final int MAX_SAMPLES = SAMPLE_RATE * 60;
+  private static final AtomicLong NEXT_JOB = new AtomicLong(1);
 
   public enum State
   {
@@ -51,7 +53,6 @@ public final class HexVoiceInput
   private final Object lock = new Object();
 
   private SessionRun activeRun;
-  private long nextJob = 1;
   private boolean destroyed;
 
   public HexVoiceInput(Context context, Host host)
@@ -282,7 +283,6 @@ public final class HexVoiceInput
     @Override
     public void run()
     {
-      Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
       try
       {
         runSession();
@@ -302,7 +302,19 @@ public final class HexVoiceInput
       if (cancelled)
         return;
       Log.i(TAG, "voice_load_model");
-      speech.load();
+      try
+      {
+        speech.load();
+      }
+      catch (Throwable error)
+      {
+        if (!cancelled)
+        {
+          Log.e(TAG, "Failed to load speech model", error);
+          terminate(this, "Failed to load speech model");
+        }
+        return;
+      }
       if (cancelled)
         return;
       if (!speech.isLoaded())
@@ -356,7 +368,7 @@ public final class HexVoiceInput
         else
         {
           pcm = buffer.toArray();
-          job = nextJob++;
+          job = NEXT_JOB.getAndIncrement();
           decodeJob = job;
         }
       }
@@ -443,32 +455,38 @@ public final class HexVoiceInput
 
         short[] frame = new short[SAMPLES_PER_FRAME];
         int frameIndex = 0;
-        while (!stopRequested && !cancelled)
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+        try
         {
-          int read = audioRecord.read(frame, 0, SAMPLES_PER_FRAME);
-          if (read < 0)
+          while (!stopRequested && !cancelled)
           {
-            if (stopRequested || cancelled)
+            int read = audioRecord.read(frame, 0, SAMPLES_PER_FRAME);
+            if (read <= 0)
+            {
+              if (stopRequested || cancelled)
+                break;
+              throw new IOException("AudioRecord read failed: " + read);
+            }
+            boolean full;
+            synchronized (lock)
+            {
+              if (cancelled || stopRequested)
+                break;
+              full = !buffer.append(frame, 0, read) || buffer.isFull();
+            }
+            frameIndex++;
+            if (frameIndex == 1 || frameIndex % 50 == 0)
+              Log.i(TAG, "audio_frames=" + frameIndex);
+            if (full)
+            {
+              Log.i(TAG, "voice_cap_reached frames=" + frameIndex);
               break;
-            throw new IOException("AudioRecord read failed: " + read);
+            }
           }
-          if (read == 0)
-            continue;
-          boolean full;
-          synchronized (lock)
-          {
-            if (cancelled || stopRequested)
-              break;
-            full = !buffer.append(frame, 0, read) || buffer.isFull();
-          }
-          frameIndex++;
-          if (frameIndex == 1 || frameIndex % 50 == 0)
-            Log.i(TAG, "audio_frames=" + frameIndex);
-          if (full)
-          {
-            Log.i(TAG, "voice_cap_reached frames=" + frameIndex);
-            break;
-          }
+        }
+        finally
+        {
+          Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);
         }
       }
       finally

@@ -1,4 +1,4 @@
-name: Build Doubao APK
+name: Build Hex Keyboard APK
 
 on:
   workflow_dispatch:
@@ -56,7 +56,7 @@ jobs:
 
     - name: Artifact naming
       run: |
-        artifact="Unexpected-Keyboard-Doubao ${{github.ref_name}}"
+        artifact="Unexpected-Keyboard-Hex ${{github.ref_name}}"
         artifact="${artifact//\//-}" # replace slashes
         echo "artifact=${artifact}" >> $GITHUB_ENV
     - name: Upload debug APK
