@@ -43,6 +43,8 @@ public final class HexVoiceInput
     InputConnection getCurrentInputConnection();
     void onVoiceStateChanged(State state);
     void onVoiceFailure(String message);
+    /** The latest capture frame's RMS level (0..1), on the main thread. */
+    void onVoiceLevel(float rms);
   }
 
   private final Context context;
@@ -81,7 +83,8 @@ public final class HexVoiceInput
     }
   }
 
-  public void start()
+  /** [language] is a Whisper language code, null or empty for auto-detection. */
+  public void start(String language)
   {
     synchronized (lock)
     {
@@ -93,9 +96,9 @@ public final class HexVoiceInput
           Manifest.permission.RECORD_AUDIO)
           != PackageManager.PERMISSION_GRANTED)
         throw new SecurityException("Microphone permission is not granted");
-      SessionRun run = new SessionRun();
+      SessionRun run = new SessionRun(language);
       activeRun = run;
-      Log.i(TAG, "voice_start_requested");
+      Log.i(TAG, "voice_start_requested language=" + HexSpeech.normalizeLanguage(language));
       postState(run, State.CONNECTING);
       executor.execute(run);
     }
@@ -115,7 +118,8 @@ public final class HexVoiceInput
     stopRecorder(run);
   }
 
-  public void toggle()
+  /** Stops an active session (decoding what was said), else starts one in [language]. */
+  public void toggle(String language)
   {
     boolean active;
     synchronized (lock)
@@ -125,7 +129,7 @@ public final class HexVoiceInput
     if (active)
       stop();
     else
-      start();
+      start(language);
   }
 
   /** Stops an active session from any thread, discarding its audio and result. */
@@ -175,6 +179,18 @@ public final class HexVoiceInput
           return;
       }
       host.onVoiceStateChanged(state);
+    });
+  }
+
+  private void postLevel(final SessionRun run, final float rms)
+  {
+    mainHandler.post(() -> {
+      synchronized (lock)
+      {
+        if (activeRun != run || run.cancelled)
+          return;
+      }
+      host.onVoiceLevel(rms);
     });
   }
 
@@ -272,6 +288,7 @@ public final class HexVoiceInput
 
   private final class SessionRun implements Runnable
   {
+    final String language;
     final PcmBuffer buffer = new PcmBuffer(MAX_SAMPLES);
     final Object recorderLock = new Object();
 
@@ -279,6 +296,11 @@ public final class HexVoiceInput
     volatile long decodeJob;
     volatile boolean stopRequested;
     volatile boolean cancelled;
+
+    SessionRun(String language)
+    {
+      this.language = HexSpeech.normalizeLanguage(language);
+    }
 
     @Override
     public void run()
@@ -385,7 +407,7 @@ public final class HexVoiceInput
       try
       {
         if (!cancelled)
-          text = speech.decode(pcm, count, job);
+          text = speech.decode(pcm, count, language, job);
       }
       catch (Throwable error)
       {
@@ -468,12 +490,20 @@ public final class HexVoiceInput
               throw new IOException("AudioRecord read failed: " + read);
             }
             boolean full;
+            double energy = 0;
+            for (int i = 0; i < read; i++)
+            {
+              double sample = frame[i] / 32768.0;
+              energy += sample * sample;
+            }
+            float rms = (float) Math.sqrt(energy / read);
             synchronized (lock)
             {
               if (cancelled || stopRequested)
                 break;
               full = !buffer.append(frame, 0, read) || buffer.isFull();
             }
+            postLevel(this, rms);
             frameIndex++;
             if (frameIndex == 1 || frameIndex % 50 == 0)
               Log.i(TAG, "audio_frames=" + frameIndex);

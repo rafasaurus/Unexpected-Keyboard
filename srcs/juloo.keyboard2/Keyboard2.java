@@ -43,6 +43,7 @@ public class Keyboard2 extends InputMethodService
   private ViewGroup _keyboard_container_view;
   private Keyboard2View _keyboard_layout_view;
   private CandidatesView _candidates_view;
+  private VoiceBarView _voice_bar;
   private Suggestions _suggestions;
   private KeyEventHandler _keyeventhandler;
   /** If not 'null', the layout to use instead of [_config.current_layout]. */
@@ -168,6 +169,22 @@ public class Keyboard2 extends InputMethodService
     _keyboard_container_view = (ViewGroup)inflate_view(R.layout.keyboard);
     _keyboard_layout_view = (Keyboard2View)_keyboard_container_view.findViewById(R.id.keyboard_view);
     _candidates_view = (CandidatesView)_keyboard_container_view.findViewById(R.id.candidates_view);
+    _voice_bar = (VoiceBarView)_keyboard_container_view.findViewById(R.id.voice_bar);
+    _voice_bar.set_listener(new VoiceBarView.Listener()
+    {
+      @Override
+      public void onVoiceTap() { toggle_voice_input(); }
+
+      @Override
+      public void onVoiceHoldStart() { start_voice_hold(); }
+
+      @Override
+      public void onVoiceHoldEnd() { stop_voice_hold(); }
+
+      @Override
+      public void onVoiceCancel() { cancel_voice_input(); }
+    });
+    _voice_bar.set_bar_enabled(_config.voice_bar);
   }
 
   InputMethodManager get_imm()
@@ -240,6 +257,8 @@ public class Keyboard2 extends InputMethodService
     _keyboard_container_view.setBackground(bg);
     _keyboard_layout_view.reset();
     refresh_candidates_view();
+    if (_voice_bar != null)
+      _voice_bar.set_bar_enabled(_config.voice_bar);
   }
 
   private KeyboardData refresh_special_layout()
@@ -387,12 +406,30 @@ public class Keyboard2 extends InputMethodService
       == PackageManager.PERMISSION_GRANTED;
   }
 
+  /** The dictation language of the current keyboard layout when the option is on, else auto. */
+  private String voice_language()
+  {
+    if (!_config.voice_follow_layout)
+      return "auto";
+    KeyboardData layout = null;
+    int layout_i = _config.get_current_layout();
+    if (layout_i >= _config.layouts.size())
+      layout_i = 0;
+    if (layout_i < _config.layouts.size())
+      layout = _config.layouts.get(layout_i);
+    if (layout == null)
+      layout = _localeTextLayout;
+    if (layout == null || layout.lang == null)
+      return "auto";
+    return layout.lang;
+  }
+
   private void toggle_voice_input()
   {
     _voicePushToTalkActive = false;
     if (_hexVoiceInput.isActive())
     {
-      run_voice_action(() -> _hexVoiceInput.toggle());
+      run_voice_action(() -> _hexVoiceInput.toggle(voice_language()));
       return;
     }
     if (!has_record_audio_permission())
@@ -404,13 +441,13 @@ public class Keyboard2 extends InputMethodService
       return;
     }
     _startVoiceAfterPermission = false;
-    run_voice_action(() -> _hexVoiceInput.start());
+    run_voice_action(() -> _hexVoiceInput.start(voice_language()));
   }
 
   private void start_voice_input()
   {
     _voicePushToTalkActive = false;
-    run_voice_action(() -> _hexVoiceInput.start());
+    run_voice_action(() -> _hexVoiceInput.start(voice_language()));
   }
 
   private void start_voice_hold()
@@ -429,7 +466,7 @@ public class Keyboard2 extends InputMethodService
       return;
     }
     run_voice_action(() -> {
-      _hexVoiceInput.start();
+      _hexVoiceInput.start(voice_language());
       _voicePushToTalkActive = true;
     });
   }
@@ -440,6 +477,13 @@ public class Keyboard2 extends InputMethodService
       return;
     _voicePushToTalkActive = false;
     run_voice_action(() -> _hexVoiceInput.stop());
+  }
+
+  /** The voice bar's ✕: discard the dictation without inserting anything. */
+  private void cancel_voice_input()
+  {
+    _voicePushToTalkActive = false;
+    run_voice_action(() -> _hexVoiceInput.cancel());
   }
 
   private void run_voice_action(Runnable action)
@@ -626,6 +670,10 @@ public class Keyboard2 extends InputMethodService
       _keyboard_layout_view.set_voice_input_active(
           state == HexVoiceInput.State.CONNECTING
           || state == HexVoiceInput.State.LISTENING);
+      _voice_bar.set_state(state);
+      // The bar shows the state, no toast needed while it is visible.
+      if (_config.voice_bar)
+        return;
       if (_voiceStateToast != null)
       {
         _voiceStateToast.cancel();
@@ -655,6 +703,11 @@ public class Keyboard2 extends InputMethodService
       Toast.makeText(Keyboard2.this,
           getString(R.string.toast_voice_input_failed, message),
           Toast.LENGTH_LONG).show();
+    }
+
+    public void onVoiceLevel(float rms)
+    {
+      _voice_bar.push_level(rms);
     }
 
     public Handler getHandler()

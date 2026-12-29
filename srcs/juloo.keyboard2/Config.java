@@ -76,6 +76,10 @@ public final class Config
   public int clipboard_history_duration;
   public boolean space_bar_auto_complete;
   public boolean physical_keyboard_hide;
+  /** Show the voice bar above the keyboard. */
+  public boolean voice_bar;
+  /** Dictate in the language of the current keyboard layout. */
+  public boolean voice_follow_layout;
 
   // Dynamically set
   /** Configuration options implied by the connected editor. */
@@ -197,6 +201,8 @@ public final class Config
     clipboard_history_enabled = _prefs.getBoolean("clipboard_history_enabled", false);
     clipboard_history_duration = Integer.parseInt(_prefs.getString("clipboard_history_duration", "5"));
     space_bar_auto_complete = _prefs.getBoolean("space_bar_auto_complete", false);
+    voice_bar = _prefs.getBoolean("voice_bar", true);
+    voice_follow_layout = _prefs.getBoolean("voice_follow_layout", true);
     physical_keyboard_hide = _prefs.getString("physical_keyboard_behavior", "hide").equals("hide");
     float screen_width_dp = dm.widthPixels / dm.density;
     wide_screen = screen_width_dp >= WIDE_DEVICE_THRESHOLD;

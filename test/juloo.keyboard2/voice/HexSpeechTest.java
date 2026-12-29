@@ -38,4 +38,14 @@ public class HexSpeechTest
   {
     assertEquals("", HexSpeech.bytesToText(new byte[0]));
   }
+
+  @Test
+  public void languageDefaultsToAuto()
+  {
+    assertEquals("auto", HexSpeech.normalizeLanguage(null));
+    assertEquals("auto", HexSpeech.normalizeLanguage(""));
+    assertEquals("en", HexSpeech.normalizeLanguage("en"));
+    assertEquals("ru", HexSpeech.normalizeLanguage("ru"));
+    assertEquals("hy", HexSpeech.normalizeLanguage("hy"));
+  }
 }

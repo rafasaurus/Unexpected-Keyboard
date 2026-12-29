@@ -151,6 +151,15 @@
     <string name="clipboard_remove_confirm">Remove this clipboard item?</string>
     <string name="clipboard_remove_confirmed">Yes</string>
     <string name="toast_no_voice_input">No voice typing app installed</string>
+    <string name="pref_category_voice" tools:ignore="MissingTranslation">Voice input</string>
+    <string name="pref_voice_bar_title" tools:ignore="MissingTranslation">Show voice bar</string>
+    <string name="pref_voice_bar_summary" tools:ignore="MissingTranslation">Microphone button, waveform and cancel button above the keyboard</string>
+    <string name="pref_voice_follow_layout_title" tools:ignore="MissingTranslation">Follow keyboard layout language</string>
+    <string name="pref_voice_follow_layout_summary" tools:ignore="MissingTranslation">Dictate in the language of the selected layout (English, Русский, Հայերեն)</string>
+    <string name="voice_bar_start" tools:ignore="MissingTranslation">Start voice input</string>
+    <string name="voice_bar_finish" tools:ignore="MissingTranslation">Finish voice input</string>
+    <string name="voice_bar_cancel" tools:ignore="MissingTranslation">Cancel voice input</string>
+    <string name="voice_bar_transcribing" tools:ignore="MissingTranslation">Transcribing</string>
     <string name="toast_voice_connecting" tools:ignore="MissingTranslation">Preparing voice input…</string>
     <string name="toast_voice_listening" tools:ignore="MissingTranslation">Listening… Tap the voice key again to stop</string>
     <string name="toast_voice_finishing" tools:ignore="MissingTranslation">Finishing voice input…</string>

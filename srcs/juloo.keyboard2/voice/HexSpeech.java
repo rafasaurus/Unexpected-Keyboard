@@ -61,7 +61,7 @@ public final class HexSpeech
     }
   }
 
-  public String decode(short[] pcm, int count, long job)
+  public String decode(short[] pcm, int count, String language, long job)
   {
     synchronized (lock)
     {
@@ -74,7 +74,8 @@ public final class HexSpeech
       cancelReleaseLocked();
       try
       {
-        byte[] bytes = Whisper.decode(handle, false, pcm, count, threads, "auto", false, null, job);
+        byte[] bytes = Whisper.decode(handle, false, pcm, count, threads,
+            normalizeLanguage(language), false, null, job);
         return bytesToText(bytes);
       }
       finally
@@ -82,6 +83,14 @@ public final class HexSpeech
         scheduleReleaseLocked();
       }
     }
+  }
+
+  /** Whisper's code for [language], "auto" when none was chosen. */
+  public static String normalizeLanguage(String language)
+  {
+    if (language == null || language.isEmpty())
+      return "auto";
+    return language;
   }
 
   public void abort(long job)
