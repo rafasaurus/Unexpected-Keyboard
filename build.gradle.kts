@@ -133,7 +133,8 @@ val configureHexspeech by tasks.registering(Exec::class) {
     "-DANDROID_PLATFORM=android-21",
     "-DANDROID_STL=c++_static",
     "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-    "-DCMAKE_BUILD_TYPE=Debug",
+    // Release: optimized native code without debug logging, for debug and release APKs alike.
+    "-DCMAKE_BUILD_TYPE=Release",
     "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${hexspeechJniLibsDir.get().asFile.resolve("arm64-v8a").absolutePath}"
   )
 }
