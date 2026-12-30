@@ -12,6 +12,13 @@ dependencies {
   testImplementation("junit:junit:4.13.2")
 }
 
+// -ParmTune=armv8.2a builds the performance variant: tinyasr and the JNI bridge are compiled for
+// ARMv8.2-A with dotprod/fp16 (cortex-a78 scheduling) instead of the generic armv8-a baseline.
+val armTune = providers.gradleProperty("armTune").orNull ?: ""
+val armPerf = armTune == "armv8.2a"
+val tinyasrRustDir = layout.buildDirectory.dir(if (armPerf) "tinyasr-rust-armv82" else "tinyasr-rust")
+val tinyasrJniLibsDir = layout.buildDirectory.dir(if (armPerf) "tinyasr-jniLibs-armv82" else "tinyasr-jniLibs")
+
 android {
   namespace = "juloo.keyboard2"
   compileSdkVersion = "android-36"
@@ -20,8 +27,8 @@ android {
     applicationId = "com.rafael.unexpectedkeyboard.hex"
     minSdk = 21
     targetSdk { version = release(36) }
-    versionCode = 67
-    versionName = "2.3.2"
+    versionCode = 68
+    versionName = if (armPerf) "2.4.0-armv82" else "2.4.0"
 
     ndk {
       abiFilters += "arm64-v8a"
@@ -38,7 +45,7 @@ android {
       java.srcDirs("srcs/juloo.keyboard2", "vendor/cdict/java/juloo.cdict")
       res.srcDirs("res", "build/generated-resources")
       assets.srcDirs("assets")
-      jniLibs.srcDir(layout.buildDirectory.dir("tinyasr-jniLibs"))
+      jniLibs.srcDir(tinyasrJniLibsDir)
     }
 
     named("test") {
@@ -116,8 +123,6 @@ val ndkDir = android.ndkDirectory
 // tinyasr (Rust, cpp/tinyasr) built for arm64-v8a by the user-local rustup toolchain, then linked into a
 // JNI library with our tinyasr_jni.c bridge.
 val rustCargo = File(System.getProperty("user.home"), ".local/cargo/bin/cargo")
-val tinyasrRustDir = layout.buildDirectory.dir("tinyasr-rust")
-val tinyasrJniLibsDir = layout.buildDirectory.dir("tinyasr-jniLibs")
 val ndkBinDir = ndkDir.resolve("toolchains/llvm/prebuilt/linux-x86_64/bin")
 
 val buildTinyAsrRust by tasks.registering(Exec::class) {
@@ -125,10 +130,13 @@ val buildTinyAsrRust by tasks.registering(Exec::class) {
   workingDir = projectDir.resolve("cpp/tinyasr")
   inputs.dir(projectDir.resolve("cpp/tinyasr/src"))
   inputs.file(projectDir.resolve("cpp/tinyasr/Cargo.toml"))
+  inputs.property("armTune", armTune)
   outputs.file(tinyasrRustDir.map { it.file("aarch64-linux-android/release/libtinyasr.a") })
   environment("RUSTUP_HOME", File(System.getProperty("user.home"), ".local/rustup").absolutePath)
   environment("CARGO_HOME", File(System.getProperty("user.home"), ".local/cargo").absolutePath)
   environment("CARGO_TARGET_DIR", tinyasrRustDir.get().asFile.absolutePath)
+  if (armPerf)
+    environment("RUSTFLAGS", "-C target-cpu=cortex-a78")
   commandLine(rustCargo.absolutePath, "build", "--release", "--features", "c-api",
       "--target", "aarch64-linux-android")
 }
@@ -138,20 +146,25 @@ val buildTinyAsrJni by tasks.registering(Exec::class) {
   dependsOn(buildTinyAsrRust)
   inputs.file(projectDir.resolve("cpp/tinyasr/tinyasr_jni.c"))
   inputs.dir(projectDir.resolve("cpp/tinyasr/include"))
+  inputs.property("armTune", armTune)
   val output = tinyasrJniLibsDir.get().asFile.resolve("arm64-v8a/libtinyasrjni.so")
   output.parentFile.mkdirs()
   outputs.file(output)
   val javaHome = System.getProperty("java.home")
+  val tuneFlags = if (armPerf) listOf("-march=armv8.2-a+dotprod+fp16") else emptyList()
   commandLine(
-    ndkBinDir.resolve("aarch64-linux-android21-clang").absolutePath,
-    "-O2", "-fPIC", "-shared",
-    "-I", projectDir.resolve("cpp/tinyasr/include").absolutePath,
-    "-I", "$javaHome/include",
-    "-I", "$javaHome/include/linux",
-    projectDir.resolve("cpp/tinyasr/tinyasr_jni.c").absolutePath,
-    tinyasrRustDir.get().asFile.resolve("aarch64-linux-android/release/libtinyasr.a").absolutePath,
-    "-o", output.absolutePath,
-    "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"
+    listOf(
+      ndkBinDir.resolve("aarch64-linux-android21-clang").absolutePath,
+      "-O2", "-fPIC", "-shared"
+    ) + tuneFlags + listOf(
+      "-I", projectDir.resolve("cpp/tinyasr/include").absolutePath,
+      "-I", "$javaHome/include",
+      "-I", "$javaHome/include/linux",
+      projectDir.resolve("cpp/tinyasr/tinyasr_jni.c").absolutePath,
+      tinyasrRustDir.get().asFile.resolve("aarch64-linux-android/release/libtinyasr.a").absolutePath,
+      "-o", output.absolutePath,
+      "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"
+    )
   )
 }
 
