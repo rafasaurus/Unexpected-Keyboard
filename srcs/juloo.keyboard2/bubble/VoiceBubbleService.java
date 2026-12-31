@@ -5,8 +5,6 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -337,21 +335,8 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   {
     if (VoiceBubbleAccessibilityService.insertText(text))
       return;
-    ClipboardManager clipboard = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
-    boolean copied = false;
-    if (clipboard != null)
-    {
-      try
-      {
-        clipboard.setPrimaryClip(ClipData.newPlainText(
-            getString(R.string.voice_bubble_clip_label), text));
-        copied = true;
-      }
-      catch (RuntimeException ignored)
-      {
-      }
-    }
-    Toast.makeText(this, copied ? R.string.toast_voice_bubble_copied
-        : R.string.toast_voice_bubble_insert_failed, Toast.LENGTH_LONG).show();
+    Toast.makeText(this, VoiceBubbleAccessibilityService.isConnected()
+        ? R.string.toast_voice_bubble_insert_failed
+        : R.string.toast_voice_bubble_accessibility_needed, Toast.LENGTH_LONG).show();
   }
 }

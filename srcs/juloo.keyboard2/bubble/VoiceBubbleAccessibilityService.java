@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Inserts the floating bubble's transcript into the focused text field of any app. */
 public final class VoiceBubbleAccessibilityService extends AccessibilityService
@@ -44,8 +46,14 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
     super.onDestroy();
   }
 
-  /** Inserts [text] into the focused editable field. Returns false when the service is off or no
-      editable field could be edited. */
+  /** Whether the user enabled this accessibility service. */
+  public static boolean isConnected()
+  {
+    return _instance != null;
+  }
+
+  /** Inserts [text] into the focused editable field (or the selected text) of the active app.
+      Returns false when the service is off or no text field could be edited. */
   public static boolean insertText(String text)
   {
     VoiceBubbleAccessibilityService service = _instance;
@@ -63,14 +71,56 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
 
   private boolean insert(String text)
   {
-    AccessibilityNodeInfo node = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-    if (node == null)
+    AccessibilityNodeInfo root = getRootInActiveWindow();
+    AccessibilityNodeInfo focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+    if (focused == null && root != null)
+      focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+    if (focused != null && setText(focused, text))
+      return true;
+    if (root == null)
+      return false;
+    List<AccessibilityNodeInfo> nodes = new ArrayList<AccessibilityNodeInfo>();
+    collect(root, nodes, 0);
+    // Prefer any focused text node, then the remaining settable text nodes (web/Compose fields
+    // often do not report isEditable but still accept ACTION_SET_TEXT).
+    for (AccessibilityNodeInfo node : nodes)
+      if (node.isFocused() && node != focused && setText(node, text))
+        return true;
+    for (AccessibilityNodeInfo node : nodes)
+      if (node != focused && !node.isFocused() && setText(node, text))
+        return true;
+    return false;
+  }
+
+  private static void collect(AccessibilityNodeInfo node,
+      List<AccessibilityNodeInfo> out, int depth)
+  {
+    if (node == null || depth > 80)
+      return;
+    if (settable(node))
+      out.add(node);
+    int count = node.getChildCount();
+    for (int i = 0; i < count; i++)
     {
-      AccessibilityNodeInfo root = getRootInActiveWindow();
-      if (root != null)
-        node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+      AccessibilityNodeInfo child = node.getChild(i);
+      if (child != null)
+        collect(child, out, depth + 1);
     }
-    if (node == null || !node.isEditable())
+  }
+
+  private static boolean settable(AccessibilityNodeInfo node)
+  {
+    if (node.isEditable())
+      return true;
+    CharSequence cls = node.getClassName();
+    if (cls != null && cls.toString().contains("EditText"))
+      return true;
+    return (node.getActions() & AccessibilityNodeInfo.ACTION_SET_TEXT) != 0;
+  }
+
+  private static boolean setText(AccessibilityNodeInfo node, String text)
+  {
+    if (!settable(node))
       return false;
     CharSequence existing = node.getText();
     String base = existing == null ? "" : existing.toString();
@@ -91,12 +141,19 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
     int cursor = selStart + text.length();
     Bundle args = new Bundle();
     args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, combined);
-    if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
-      return false;
-    Bundle selection = new Bundle();
-    selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor);
-    selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor);
-    node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
-    return true;
+    boolean ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+    if (!ok)
+    {
+      node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+      ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+    }
+    if (ok)
+    {
+      Bundle selection = new Bundle();
+      selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor);
+      selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor);
+      node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+    }
+    return ok;
   }
 }
