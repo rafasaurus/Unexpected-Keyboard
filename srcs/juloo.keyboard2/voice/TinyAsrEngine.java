@@ -37,6 +37,12 @@ public final class TinyAsrEngine
   private static final long EN_RU_UK_SIZE = 38257705L;
   private static final String KA_HY_ASSET = "ka-hy.tzf";
   private static final long KA_HY_SIZE = 41183471L;
+  /** OhanASR-v1-mini (Metric-AI, Apache-2.0): a TinyASR Armenian fine-tune with added en/ru
+      language blocks. Selectable for Armenian in the Voice input settings. */
+  private static final String OHANASR_ASSET = "ohanasr-v1-mini.tzf";
+  private static final long OHANASR_SIZE = 43313753L;
+  private static final String HY_MODEL_PREF = "voice_hy_model";
+  private static final String HY_MODEL_DEFAULT = "ohanasr";
   /** Audio (2 s) buffered before tinylid picks the language of a multi-language stream. */
   private static final int DETECT_SAMPLES = 32000;
   /** Samples per push when replaying buffered audio into a new stream. */
@@ -65,13 +71,21 @@ public final class TinyAsrEngine
   /** The bundled model covering [language], or null when tinyasr has no model for it. */
   static String model_asset(String language)
   {
+    return model_asset(language, null);
+  }
+
+  /** The model for [language] with the chosen Armenian model preference ("ohanasr" or "tinyasr"). */
+  static String model_asset(String language, String hy_model)
+  {
     if (language == null)
       return null;
     switch (language)
     {
       case "en": case "ru": case "uk":
         return EN_RU_UK_ASSET;
-      case "hy": case "ka":
+      case "hy":
+        return "ohanasr".equals(hy_model) ? OHANASR_ASSET : KA_HY_ASSET;
+      case "ka":
         return KA_HY_ASSET;
       default:
         return null;
@@ -85,7 +99,18 @@ public final class TinyAsrEngine
 
   private static long model_size(String asset)
   {
+    if (OHANASR_ASSET.equals(asset))
+      return OHANASR_SIZE;
     return KA_HY_ASSET.equals(asset) ? KA_HY_SIZE : EN_RU_UK_SIZE;
+  }
+
+  private String selected_asset(String language)
+  {
+    String hy_model = null;
+    if ("hy".equals(language))
+      hy_model = juloo.keyboard2.DirectBootAwarePreferences.get_shared_preferences(_context)
+          .getString(HY_MODEL_PREF, HY_MODEL_DEFAULT);
+    return model_asset(language, hy_model);
   }
 
   /** Parses a language spec: one code, or a comma-separated candidate list for automatic detection. */
@@ -259,7 +284,7 @@ public final class TinyAsrEngine
 
   private boolean ensure_loaded_locked(String language)
   {
-    String asset = model_asset(language);
+    String asset = selected_asset(language);
     if (asset == null)
       return false;
     if (_handle != 0 && asset.equals(_loaded_asset))

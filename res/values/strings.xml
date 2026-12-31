@@ -163,6 +163,9 @@
     <string name="pref_voice_language_e_uk" tools:ignore="MissingTranslation">Українська</string>
     <string name="pref_voice_language_e_hy" tools:ignore="MissingTranslation">Հայերեն</string>
     <string name="pref_voice_language_e_ka" tools:ignore="MissingTranslation">ქართული</string>
+    <string name="pref_voice_hy_model_title" tools:ignore="MissingTranslation">Armenian speech model</string>
+    <string name="pref_voice_hy_model_e_ohanasr" tools:ignore="MissingTranslation">OhanASR-v1-mini (improved accuracy)</string>
+    <string name="pref_voice_hy_model_e_tinyasr" tools:ignore="MissingTranslation">TinyASR (original ka-hy)</string>
     <string name="pref_voice_streaming_title" tools:ignore="MissingTranslation">Stream words while talking</string>
     <string name="pref_voice_streaming_summary" tools:ignore="MissingTranslation">Show live text as you speak; off transcribes after you stop</string>
     <string name="pref_voice_bar_title" tools:ignore="MissingTranslation">Show voice bar</string>

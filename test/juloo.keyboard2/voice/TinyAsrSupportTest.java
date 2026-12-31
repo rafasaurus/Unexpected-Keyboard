@@ -22,6 +22,15 @@ public class TinyAsrSupportTest
   }
 
   @Test
+  public void armenianModelIsSelectable()
+  {
+    assertEquals("ohanasr-v1-mini.tzf", TinyAsrEngine.model_asset("hy", "ohanasr"));
+    assertEquals("ka-hy.tzf", TinyAsrEngine.model_asset("hy", "tinyasr"));
+    assertEquals("en-ru-uk.tzf", TinyAsrEngine.model_asset("en", "ohanasr"));
+    assertEquals("ka-hy.tzf", TinyAsrEngine.model_asset("ka", "ohanasr"));
+  }
+
+  @Test
   public void candidatesOfSingleCode()
   {
     assertArrayEquals(new String[] { "hy" },
