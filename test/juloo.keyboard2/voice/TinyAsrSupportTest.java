@@ -2,7 +2,9 @@ package juloo.keyboard2.voice;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -28,6 +30,26 @@ public class TinyAsrSupportTest
     assertEquals("ka-hy.tzf", TinyAsrEngine.model_asset("hy", "tinyasr"));
     assertEquals("en-ru-uk.tzf", TinyAsrEngine.model_asset("en", "ohanasr"));
     assertEquals("ka-hy.tzf", TinyAsrEngine.model_asset("ka", "ohanasr"));
+  }
+
+  @Test
+  public void primarySpecKeepsLayoutLanguageFirst()
+  {
+    assertArrayEquals(new String[] { "hy", "en", "ru" },
+        TinyAsrEngine.candidates_of("!hy,en,ru"));
+    assertTrue(TinyAsrEngine.primary_mode("!hy,en"));
+    assertFalse(TinyAsrEngine.primary_mode("hy,en"));
+    assertFalse(TinyAsrEngine.primary_mode("auto"));
+  }
+
+  @Test
+  public void lidResultCarriesLanguageAndProbability()
+  {
+    assertEquals("hy", TinyAsrEngine.lid_language("hy|0.9260"));
+    assertEquals(0.926f, TinyAsrEngine.lid_probability("hy|0.9260"), 0.001f);
+    assertEquals("en", TinyAsrEngine.lid_language("en"));
+    assertEquals(1f, TinyAsrEngine.lid_probability("en"), 0.001f);
+    assertNull(TinyAsrEngine.lid_language(null));
   }
 
   @Test

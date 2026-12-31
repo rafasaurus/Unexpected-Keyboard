@@ -377,7 +377,11 @@ Java_juloo_keyboard2_voice_TinyAsrNative_lidDetect(JNIEnv *env, jclass cls,
     goto done;
   }
   LOGI("tinylid_detect language=%s p=%.3f", out, p);
-  result = (*env)->NewStringUTF(env, out);
+  {
+    char joined[96];
+    snprintf(joined, sizeof joined, "%s|%.4f", out, (double)p);
+    result = (*env)->NewStringUTF(env, joined);
+  }
 done:
   free(shorts);
   free(floats);

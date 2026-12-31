@@ -157,7 +157,7 @@
     <string name="pref_voice_language_mode_e_auto" tools:ignore="MissingTranslation">Automatic (my languages)</string>
     <string name="pref_voice_language_mode_e_layout" tools:ignore="MissingTranslation">Follow keyboard layout</string>
     <string name="pref_voice_languages_title" tools:ignore="MissingTranslation">Languages I speak</string>
-    <string name="pref_voice_languages_summary" tools:ignore="MissingTranslation">Automatic mode matches only among these languages</string>
+    <string name="pref_voice_languages_summary" tools:ignore="MissingTranslation">Automatic mode detects among these; layout mode can switch to them while speaking</string>
     <string name="pref_voice_language_e_en" tools:ignore="MissingTranslation">English</string>
     <string name="pref_voice_language_e_ru" tools:ignore="MissingTranslation">Русский</string>
     <string name="pref_voice_language_e_uk" tools:ignore="MissingTranslation">Українська</string>

@@ -23,7 +23,7 @@ final class TinyAsrNative
 
   static native void lidFree(long handle);
 
-  /** Returns the detected language code among [candidates], or null. */
+  /** Returns "lang|p" for the detected language among [candidates], or null. */
   static native String lidDetect(long handle, short[] pcm, int count, String candidates);
 
   /** Starts a live streaming session for one language; returns a native handle or 0 on failure. */

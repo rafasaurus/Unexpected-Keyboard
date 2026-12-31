@@ -409,8 +409,9 @@ public class Keyboard2 extends InputMethodService
       == PackageManager.PERMISSION_GRANTED;
   }
 
-  /** The dictation language: the layout's code in "layout" mode, else the chosen languages for
-      automatic detection (a comma-separated list, or a single code when only one is chosen). */
+  /** The dictation language: in layout mode the layout's language is primary ("!") and the
+      chosen languages may be switched to while speaking; in automatic mode the chosen languages
+      are detected among (a comma-separated list, or a single code when only one is chosen). */
   private String voice_language()
   {
     if ("layout".equals(_config.voice_language_mode))
@@ -418,7 +419,17 @@ public class Keyboard2 extends InputMethodService
       String lang = VoiceLanguage.resolve(true, _config.get_current_layout(),
           _config.layouts, _localeTextLayout);
       if (lang != null && !"auto".equals(lang))
-        return lang;
+      {
+        StringBuilder spec = new StringBuilder("!");
+        spec.append(lang);
+        for (String code : juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES)
+        {
+          if (code.equals(lang) || !_config.voice_languages.contains(code))
+            continue;
+          spec.append(',').append(code);
+        }
+        return spec.toString();
+      }
     }
     StringBuilder spec = new StringBuilder();
     for (String code : juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES)
