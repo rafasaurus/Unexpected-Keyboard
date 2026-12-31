@@ -58,6 +58,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   private int _touchSlop;
   private boolean _dragging;
   private boolean _added;
+  private boolean _foreground;
   private boolean _textFieldFocused = true;
   private HexVoiceInput.State _lastState = HexVoiceInput.State.IDLE;
   private long _lastLevelLogMs;
@@ -141,7 +142,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     _params.gravity = Gravity.TOP | Gravity.START;
     SharedPreferences saved = getSharedPreferences(POS_PREFS, MODE_PRIVATE);
     int screenWidth = getResources().getDisplayMetrics().widthPixels;
-    _params.x = saved.getInt("x", Math.max(0, screenWidth - size - dp(24)));
+    _params.x = saved.getInt("x", Math.max(0, screenWidth - size));
     _params.y = saved.getInt("y", dp(260));
     _bubble.setOnClickListener(v -> {
       Log.i(TAG, "bubble clicked -> toggle");
@@ -188,13 +189,41 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   {
     _textFieldFocused = focused;
     Log.i(TAG, "text field focused=" + focused + " state=" + _lastState);
-    if (isRecordingActive())
-    {
-      // Keep the bubble visible for the whole recording; re-evaluated on IDLE.
-      updateBubbleVisibility(true);
+    boolean recording = isRecordingActive();
+    // Visible and active only while a text field is focused (or a recording is running).
+    boolean show = focused || recording;
+    updateBubbleVisibility(show);
+    setActive(show);
+  }
+
+  /** Voice bubble active state: foreground + notification only while it can be used; otherwise the
+      service stays idle without a notification. */
+  private void setActive(boolean active)
+  {
+    if (active == _foreground)
       return;
+    if (active)
+    {
+      try
+      {
+        startForegroundQuietly(true);
+        _foreground = true;
+        Log.i(TAG, "bubble active");
+      }
+      catch (RuntimeException e)
+      {
+        Log.w(TAG, "Cannot become active from background", e);
+      }
     }
-    updateBubbleVisibility(focused);
+    else
+    {
+      if (Build.VERSION.SDK_INT >= 24)
+        stopForeground(STOP_FOREGROUND_REMOVE);
+      else
+        stopForeground(true);
+      _foreground = false;
+      Log.i(TAG, "bubble inactive");
+    }
   }
 
   private boolean isRecordingActive()
@@ -211,6 +240,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     {
       if (_added)
         return;
+      clampToScreen();
       try
       {
         _window.addView(_bubble, _params);
@@ -323,6 +353,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     {
       startForeground(NOTIFICATION_ID, notification);
     }
+    _foreground = true;
   }
 
   private boolean onBubbleTouch(View v, MotionEvent event)
@@ -359,7 +390,8 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       case MotionEvent.ACTION_UP:
         if (_dragging)
         {
-          Log.i(TAG, "touch up: drag -> save position x=" + _params.x + " y=" + _params.y);
+          snapToEdge();
+          Log.i(TAG, "touch up: drag -> snap x=" + _params.x + " y=" + _params.y);
           savePosition();
         }
         else
@@ -382,6 +414,33 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   {
     getSharedPreferences(POS_PREFS, MODE_PRIVATE).edit()
         .putInt("x", _params.x).putInt("y", _params.y).apply();
+  }
+
+  private void clampToScreen()
+  {
+    int w = getResources().getDisplayMetrics().widthPixels;
+    int h = getResources().getDisplayMetrics().heightPixels;
+    int size = _params.width;
+    _params.x = Math.max(0, Math.min(_params.x, Math.max(0, w - size)));
+    _params.y = Math.max(0, Math.min(_params.y, Math.max(0, h - size)));
+  }
+
+  /** Sticks the bubble to the nearest vertical screen edge (left or right wall). */
+  private void snapToEdge()
+  {
+    int w = getResources().getDisplayMetrics().widthPixels;
+    int size = _params.width;
+    int centerX = _params.x + size / 2;
+    _params.x = centerX < w / 2 ? 0 : Math.max(0, w - size);
+    clampToScreen();
+    try
+    {
+      _window.updateViewLayout(_bubble, _params);
+    }
+    catch (RuntimeException e)
+    {
+      Log.w(TAG, "Cannot snap bubble", e);
+    }
   }
 
   private void toggle()
@@ -491,10 +550,12 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       _textFieldFocused = VoiceBubbleAccessibilityService.queryTextFieldFocus();
       applyTextFieldFocus(_textFieldFocused);
     }
-    else if (!_added)
+    else
     {
+      setActive(true);
       // Keep the bubble visible while connecting/listening/finishing.
-      updateBubbleVisibility(true);
+      if (!_added)
+        updateBubbleVisibility(true);
     }
   }
 
