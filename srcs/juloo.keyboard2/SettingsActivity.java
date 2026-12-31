@@ -1,13 +1,22 @@
 package juloo.keyboard2;
 
+import android.Manifest;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.preference.CheckBoxPreference;
 import android.preference.ListPreference;
 import android.preference.Preference;
 import android.preference.PreferenceActivity;
 import android.preference.PreferenceManager;
+import android.provider.Settings;
+import android.widget.Toast;
+import androidx.core.content.ContextCompat;
+import juloo.keyboard2.bubble.VoiceBubbleService;
 
 public class SettingsActivity extends PreferenceActivity
 {
@@ -46,6 +55,54 @@ public class SettingsActivity extends PreferenceActivity
       voice_layout_map.setEnabled(!auto);
       language_mode.setOnPreferenceChangeListener((pref, value) -> {
         voice_layout_map.setEnabled(!"auto".equals(value));
+        return true;
+      });
+    }
+
+    // Experimental floating voice bubble over other keyboards.
+    final CheckBoxPreference voice_bubble =
+        (CheckBoxPreference) findPreference("voice_bubble");
+    if (voice_bubble != null)
+    {
+      voice_bubble.setOnPreferenceChangeListener((pref, value) -> {
+        boolean enable = Boolean.TRUE.equals(value);
+        if (!enable)
+        {
+          VoiceBubbleService.stop(this);
+          return true;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this))
+        {
+          Toast.makeText(this, R.string.toast_voice_bubble_no_overlay,
+              Toast.LENGTH_LONG).show();
+          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+              Uri.parse("package:" + getPackageName())));
+          return false;
+        }
+        if (Build.VERSION.SDK_INT >= 23
+            && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED)
+        {
+          requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2);
+          Toast.makeText(this, R.string.toast_voice_permission_denied,
+              Toast.LENGTH_SHORT).show();
+          return false;
+        }
+        VoiceBubbleService.start(this);
+        return true;
+      });
+    }
+    Preference bubble_accessibility = findPreference("voice_bubble_accessibility");
+    if (bubble_accessibility != null)
+    {
+      bubble_accessibility.setOnPreferenceClickListener(pref -> {
+        try
+        {
+          startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        }
+        catch (RuntimeException ignored)
+        {
+        }
         return true;
       });
     }

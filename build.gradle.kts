@@ -27,8 +27,8 @@ android {
     applicationId = "com.rafael.unexpectedkeyboard.hex"
     minSdk = 21
     targetSdk { version = release(36) }
-    versionCode = 76
-    versionName = if (armPerf) "2.7.3-armv82" else "2.7.3"
+    versionCode = 77
+    versionName = if (armPerf) "2.8.0-bubble-armv82" else "2.8.0-bubble"
 
     ndk {
       abiFilters += "arm64-v8a"

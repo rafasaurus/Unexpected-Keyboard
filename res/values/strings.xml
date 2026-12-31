@@ -188,6 +188,19 @@
     <string name="toast_voice_permission_granted" tools:ignore="MissingTranslation">Microphone permission granted</string>
     <string name="toast_voice_permission_denied" tools:ignore="MissingTranslation">Microphone permission is required for voice input</string>
     <string name="toast_voice_input_failed" tools:ignore="MissingTranslation">Voice input failed: %1$s</string>
+    <string name="pref_voice_bubble_title" tools:ignore="MissingTranslation">Floating voice bubble (experiment)</string>
+    <string name="pref_voice_bubble_summary" tools:ignore="MissingTranslation">Microphone bubble over other apps and keyboards; needs "Display over other apps"</string>
+    <string name="pref_voice_bubble_accessibility_title" tools:ignore="MissingTranslation">Voice bubble text insertion service</string>
+    <string name="pref_voice_bubble_accessibility_summary" tools:ignore="MissingTranslation">Enable in Accessibility so the transcript is typed into other apps; otherwise it is copied</string>
+    <string name="voice_bubble_accessibility_label" tools:ignore="MissingTranslation">Voice bubble text insertion</string>
+    <string name="voice_bubble_accessibility_desc" tools:ignore="MissingTranslation">Lets the floating voice bubble insert transcribed text into the focused text field.</string>
+    <string name="voice_bubble_notification_channel" tools:ignore="MissingTranslation">Voice bubble</string>
+    <string name="voice_bubble_notification_title" tools:ignore="MissingTranslation">Voice bubble active</string>
+    <string name="voice_bubble_notification_stop" tools:ignore="MissingTranslation">Stop</string>
+    <string name="toast_voice_bubble_no_overlay" tools:ignore="MissingTranslation">Allow "Display over other apps" for the voice bubble</string>
+    <string name="toast_voice_bubble_copied" tools:ignore="MissingTranslation">Voice text copied — enable the accessibility service to insert it directly</string>
+    <string name="toast_voice_bubble_insert_failed" tools:ignore="MissingTranslation">Could not insert voice text</string>
+    <string name="voice_bubble_clip_label" tools:ignore="MissingTranslation">Voice input</string>
     <string name="pref_category_clipboard">Clipboard</string>
     <string name="pref_clipboard_history_duration">Clipboard memory duration</string>
     <string name="pref_clipboard_history_duration_1">At most 1 minute</string>
