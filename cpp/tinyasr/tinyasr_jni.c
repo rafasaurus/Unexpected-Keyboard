@@ -2,6 +2,7 @@
  * One recognizer model per call; audio is 16 kHz mono short PCM from HexVoiceInput. The result is a
  * UTF-8 JSON array of tinyasr's word events ({"text": ...}) for TinyAsrEngine to join. */
 #include <jni.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,34 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 #define PUSH_CHUNK 16000
+#define ABORT_RING_SIZE 16
+
+/* Recently aborted decode job ids (unique monotonic ids from Java); lock-free so abort() can be
+ * called from any thread while decode() holds the engine lock. */
+static _Atomic jlong g_aborted_jobs[ABORT_RING_SIZE];
+static _Atomic uint32_t g_abort_cursor;
+
+static int job_is_aborted(jlong job)
+{
+  if (job == 0)
+    return 0;
+  for (int i = 0; i < ABORT_RING_SIZE; i++)
+    if (atomic_load_explicit(&g_aborted_jobs[i], memory_order_acquire) == job)
+      return 1;
+  return 0;
+}
+
+JNIEXPORT void JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_abort(JNIEnv *env, jclass cls, jlong job)
+{
+  (void)env;
+  (void)cls;
+  if (job == 0)
+    return;
+  uint32_t slot = atomic_fetch_add_explicit(&g_abort_cursor, 1, memory_order_relaxed)
+      % ABORT_RING_SIZE;
+  atomic_store_explicit(&g_aborted_jobs[slot], job, memory_order_release);
+}
 
 JNIEXPORT jlong JNICALL
 Java_juloo_keyboard2_voice_TinyAsrNative_load(JNIEnv *env, jclass cls,
@@ -109,10 +138,10 @@ static void drain(tinyasr_file *f, buffer *b)
 
 JNIEXPORT jbyteArray JNICALL
 Java_juloo_keyboard2_voice_TinyAsrNative_decode(JNIEnv *env, jclass cls,
-    jlong handle, jshortArray pcm, jint count, jstring language)
+    jlong handle, jshortArray pcm, jint count, jstring language, jlong job)
 {
   tinyasr_models *m = (tinyasr_models *)(intptr_t)handle;
-  if (m == NULL || pcm == NULL || count < 1)
+  if (m == NULL || pcm == NULL || count < 1 || job_is_aborted(job))
     return NULL;
   jsize avail = (*env)->GetArrayLength(env, pcm);
   if (count > avail)
@@ -149,20 +178,36 @@ Java_juloo_keyboard2_voice_TinyAsrNative_decode(JNIEnv *env, jclass cls,
     floats[i] = (float)shorts[i] / 32768.0f;
   free(shorts);
 
+  int aborted = 0;
   buffer b = {0};
   b.first = 1;
   buffer_append(&b, "[", 1);
   for (int off = 0; off < count; off += PUSH_CHUNK)
   {
+    if (job_is_aborted(job))
+    {
+      aborted = 1;
+      break;
+    }
     int n = count - off < PUSH_CHUNK ? count - off : PUSH_CHUNK;
     tinyasr_file_push(f, floats + off, (size_t)n);
     drain(f, &b);
   }
-  tinyasr_file_finish(f);
-  drain(f, &b);
-  buffer_append(&b, "]", 1);
+  if (!aborted && job_is_aborted(job))
+    aborted = 1;
+  if (!aborted)
+  {
+    tinyasr_file_finish(f);
+    drain(f, &b);
+    buffer_append(&b, "]", 1);
+  }
   free(floats);
   tinyasr_file_free(f);
+  if (aborted)
+  {
+    free(b.data);
+    return NULL;
+  }
 
   jbyteArray result = NULL;
   if (!b.failed && b.data != NULL)
@@ -373,7 +418,9 @@ Java_juloo_keyboard2_voice_TinyAsrNative_lidDetect(JNIEnv *env, jclass cls,
   int32_t r = tinylid_detect(m, floats, (size_t)count, cand, out, sizeof out, &p);
   if (r != 1)
   {
-    LOGE("tinylid_detect returned %d", r);
+    /* r == 0 (no speech / no matching candidate) is normal while gating live audio. */
+    if (r != 0)
+      LOGE("tinylid_detect returned %d", r);
     goto done;
   }
   LOGI("tinylid_detect language=%s p=%.3f", out, p);

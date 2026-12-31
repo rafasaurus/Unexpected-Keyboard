@@ -8,11 +8,13 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -21,6 +23,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import juloo.keyboard2.voice.VoiceLanguageChoice;
 
 /** The voice strip above the keys, in the style of Hex's recording bar: the microphone key at the trailing
  * end turns into ✓ while dictating with ✕ beside it to discard, and the dot waveform's well grows out of
@@ -36,11 +39,14 @@ public final class VoiceBarView extends LinearLayout
     void onVoiceHoldEnd();
     /** The ✕ tapped: discard the dictation. */
     void onVoiceCancel();
+    /** The language chip tapped: cycle the recording's language candidates. */
+    void onVoiceLanguageTap();
   }
 
   private static final long HOLD_MS = 350;
 
   private final DotScopeView _scope;
+  private final TextView _lang;
   private final TextView _cancel;
   private final TextView _mark;
   private final TextView _check;
@@ -92,6 +98,36 @@ public final class VoiceBarView extends LinearLayout
     scopeParams.leftMargin = dp(density, 12);
     scopeParams.rightMargin = dp(density, 4);
     addView(_scope, scopeParams);
+
+    _lang = new TextView(context);
+    _lang.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+    _lang.setTypeface(null, Typeface.BOLD);
+    _lang.setTextColor(ink);
+    _lang.setGravity(Gravity.CENTER);
+    _lang.setSingleLine(true);
+    _lang.setMinWidth(dp(density, 36));
+    _lang.setPadding(dp(density, 8), 0, dp(density, 8), 0);
+    GradientDrawable chip = new GradientDrawable();
+    chip.setShape(GradientDrawable.RECTANGLE);
+    chip.setCornerRadius(dp(density, 13));
+    chip.setColor(Color.argb(42, Color.red(ink), Color.green(ink), Color.blue(ink)));
+    _lang.setBackground(chip);
+    _lang.setClickable(true);
+    _lang.setVisibility(GONE);
+    _lang.setOnClickListener(new OnClickListener()
+    {
+      @Override
+      public void onClick(View v)
+      {
+        if (_listener != null)
+          _listener.onVoiceLanguageTap();
+      }
+    });
+    LinearLayout.LayoutParams langParams = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT, dp(density, 26));
+    langParams.gravity = Gravity.CENTER_VERTICAL;
+    langParams.rightMargin = dp(density, 4);
+    addView(_lang, langParams);
 
     _cancel = new TextView(context);
     _cancel.setText("\u2715");
@@ -177,12 +213,29 @@ public final class VoiceBarView extends LinearLayout
   public void set_state(HexVoiceInput.State state)
   {
     boolean wasIdle = _state == HexVoiceInput.State.IDLE;
+    HexVoiceInput.State previous = _state;
     _state = state;
     if (state == HexVoiceInput.State.IDLE || state == HexVoiceInput.State.CONNECTING)
       _scope.clear();
+    if (state == HexVoiceInput.State.IDLE)
+    {
+      _lang.setText("");
+      _lang.setAlpha(1f);
+    }
     update_visuals();
     if (wasIdle != (state == HexVoiceInput.State.IDLE))
       show_idle(state == HexVoiceInput.State.IDLE);
+    if (state == HexVoiceInput.State.LISTENING && previous != HexVoiceInput.State.LISTENING)
+      performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+  }
+
+  /** Updates the language chip ("HY", "EN", "AUTO"; ellipsis while detection is pending). */
+  public void set_language(String language, boolean pending)
+  {
+    String label = VoiceLanguageChoice.label(language, pending);
+    _lang.setText(label);
+    _lang.setAlpha(pending ? 0.65f : 1f);
+    _lang.setContentDescription(getResources().getString(R.string.voice_bar_language, label));
   }
 
   /** Feeds the latest capture frame's RMS level to the waveform. */
@@ -238,16 +291,21 @@ public final class VoiceBarView extends LinearLayout
   private void update_visuals()
   {
     _scope.setVisibility(_state == HexVoiceInput.State.IDLE ? INVISIBLE : VISIBLE);
+    _lang.setVisibility(_state == HexVoiceInput.State.IDLE ? GONE : VISIBLE);
     _cancel.setVisibility(_state == HexVoiceInput.State.IDLE ? GONE : VISIBLE);
     _mark.setVisibility(_state == HexVoiceInput.State.IDLE ? VISIBLE : GONE);
-    _check.setVisibility(_state == HexVoiceInput.State.CONNECTING
-        || _state == HexVoiceInput.State.LISTENING ? VISIBLE : GONE);
-    _spinner.setVisibility(_state == HexVoiceInput.State.FINISHING ? VISIBLE : GONE);
+    _check.setVisibility(_state == HexVoiceInput.State.LISTENING ? VISIBLE : GONE);
+    _spinner.setVisibility(_state == HexVoiceInput.State.CONNECTING
+        || _state == HexVoiceInput.State.FINISHING ? VISIBLE : GONE);
+    _scope.setAlpha(_state == HexVoiceInput.State.CONNECTING ? 0.45f : 1f);
     int description;
     switch (_state)
     {
       case IDLE:
         description = R.string.voice_bar_start;
+        break;
+      case CONNECTING:
+        description = R.string.voice_bar_preparing;
         break;
       case FINISHING:
         description = R.string.voice_bar_transcribing;

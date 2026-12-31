@@ -185,6 +185,12 @@ public class Keyboard2 extends InputMethodService
 
       @Override
       public void onVoiceCancel() { cancel_voice_input(); }
+
+      @Override
+      public void onVoiceLanguageTap()
+      {
+        run_voice_action(() -> _hexVoiceInput.cycleLanguage());
+      }
     });
     _voice_bar.set_state(_voice_state);
     _voice_bar.set_bar_enabled(_config.voice_bar);
@@ -742,6 +748,19 @@ public class Keyboard2 extends InputMethodService
       if (conn != null)
         conn.setComposingText(empty ? "" : text, 1);
       _voiceComposing = !empty;
+    }
+
+    public void onVoiceLanguage(String language, boolean pending)
+    {
+      if (_voice_bar != null)
+        _voice_bar.set_language(language, pending);
+    }
+
+    public void onVoiceLimitWarning(int secondsRemaining)
+    {
+      Toast.makeText(Keyboard2.this,
+          getString(R.string.toast_voice_limit_warning, secondsRemaining),
+          Toast.LENGTH_SHORT).show();
     }
 
     public Handler getHandler()

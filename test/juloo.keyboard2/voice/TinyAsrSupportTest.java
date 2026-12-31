@@ -83,4 +83,130 @@ public class TinyAsrSupportTest
     assertArrayEquals(TinyAsrEngine.LANGUAGES,
         TinyAsrEngine.candidates_of("de"));
   }
+
+  private static short[] constant(int samples, int value)
+  {
+    short[] out = new short[samples];
+    java.util.Arrays.fill(out, (short) value);
+    return out;
+  }
+
+  private static short[] concat(short[]... parts)
+  {
+    int total = 0;
+    for (short[] part : parts)
+      total += part.length;
+    short[] out = new short[total];
+    int at = 0;
+    for (short[] part : parts)
+    {
+      System.arraycopy(part, 0, out, at, part.length);
+      at += part.length;
+    }
+    return out;
+  }
+
+  @Test
+  public void speechSegmentsSplitOnPauseSilence()
+  {
+    short[] pcm = concat(
+        constant(16000, 1000),
+        constant(8000, 0),
+        constant(16000, 1000));
+    int[][] segments = TinyAsrEngine.speech_segments(pcm, pcm.length);
+    assertEquals(2, segments.length);
+    assertArrayEquals(new int[] { 0, 16000 }, segments[0]);
+    assertArrayEquals(new int[] { 24000, 40000 }, segments[1]);
+  }
+
+  @Test
+  public void speechSegmentsKeepShortGapsAndIgnoreSilence()
+  {
+    short[] pcm = concat(
+        constant(3200, 1000),
+        constant(6400, 0),
+        constant(3200, 1000));
+    int[][] segments = TinyAsrEngine.speech_segments(pcm, pcm.length);
+    assertEquals(1, segments.length);
+    assertArrayEquals(new int[] { 0, 12800 }, segments[0]);
+    assertEquals(0,
+        TinyAsrEngine.speech_segments(constant(16000, 0), 16000).length);
+    assertEquals(0, TinyAsrEngine.speech_segments(new short[0], 0).length);
+  }
+
+  @Test
+  public void primarySegmentKeepsLanguageUnlessConfidentSwitch()
+  {
+    String[] candidates = { "hy", "en", "ru" };
+    assertEquals("hy",
+        TinyAsrEngine.segment_language("hy", candidates, "hy|0.9"));
+    assertEquals("hy",
+        TinyAsrEngine.segment_language("hy", candidates, "hy|0.5"));
+    assertEquals("hy",
+        TinyAsrEngine.segment_language("hy", candidates, "en|0.79"));
+    assertEquals("en",
+        TinyAsrEngine.segment_language("hy", candidates, "en|0.8"));
+    assertEquals("hy",
+        TinyAsrEngine.segment_language("en", candidates, "HY|0.9"));
+    assertEquals("hy",
+        TinyAsrEngine.segment_language("hy", candidates, "de|0.99"));
+    assertEquals("hy",
+        TinyAsrEngine.segment_language("hy", candidates, null));
+  }
+
+  @Test
+  public void confidentDetectionNeedsThresholdBothWays()
+  {
+    String[] candidates = { "hy", "en" };
+    assertNull(TinyAsrEngine.confident_detection(candidates, "hy|0.79"));
+    assertEquals("hy",
+        TinyAsrEngine.confident_detection(candidates, "hy|0.8"));
+    assertEquals("en",
+        TinyAsrEngine.confident_detection(candidates, "EN|0.95"));
+    assertNull(TinyAsrEngine.confident_detection(candidates, "de|0.99"));
+    assertNull(TinyAsrEngine.confident_detection(candidates, null));
+  }
+
+  @Test
+  public void joinFlagHandlingSkipsSpaceBeforeJoinedWord()
+  {
+    StringBuilder out = new StringBuilder();
+    TinyAsrEngine.append_word_text(out, "Hel", false);
+    TinyAsrEngine.append_word_text(out, "lo", true);
+    TinyAsrEngine.append_word_text(out, "world", false);
+    assertEquals("Hello world", out.toString());
+    out.setLength(0);
+    TinyAsrEngine.append_word_text(out, "", false);
+    TinyAsrEngine.append_word_text(out, null, false);
+    TinyAsrEngine.append_word_text(out, "a", true);
+    TinyAsrEngine.append_word_text(out, "b", false);
+    assertEquals("a b", out.toString());
+  }
+
+  @Test
+  public void adaptiveVoiceThresholdStaysAboveNoiseFloor()
+  {
+    assertEquals(0.012f, TinyAsrEngine.voice_threshold(0f), 0.0001f);
+    assertTrue(TinyAsrEngine.is_voiced(0.02f, 0f));
+    assertFalse(TinyAsrEngine.is_voiced(0.01f, 0f));
+    assertFalse(TinyAsrEngine.is_voiced(0.02f, 0.01f));
+    assertTrue(TinyAsrEngine.is_voiced(0.03f, 0.01f));
+    assertTrue(TinyAsrEngine.update_noise_floor(0.01f, 0.002f) < 0.01f);
+    float raised = TinyAsrEngine.update_noise_floor(0.01f, 0.05f);
+    assertTrue(raised > 0.01f && raised < 0.012f);
+  }
+
+  @Test
+  public void detectionWaitsForVoicedAudioAndNewAudio()
+  {
+    assertFalse(TinyAsrEngine.detect_due(31999, 0));
+    assertTrue(TinyAsrEngine.detect_due(32000, 0));
+    assertFalse(TinyAsrEngine.detect_due(32000, 32000));
+    assertFalse(TinyAsrEngine.detect_due(38399, 32000));
+    assertTrue(TinyAsrEngine.detect_due(38400, 32000));
+    assertFalse(TinyAsrEngine.hold_cap_reached(0, 8000));
+    assertTrue(TinyAsrEngine.hold_cap_reached(96000, 1000));
+    assertFalse(TinyAsrEngine.hold_cap_reached(1000, 99199));
+    assertTrue(TinyAsrEngine.hold_cap_reached(1000, 99200));
+  }
 }

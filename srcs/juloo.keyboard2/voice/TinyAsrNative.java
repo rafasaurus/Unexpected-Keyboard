@@ -15,8 +15,11 @@ final class TinyAsrNative
 
   static native void free(long handle);
 
-  /** Returns a UTF-8 JSON array of word events ({"text": ...}), or null on failure. */
-  static native byte[] decode(long handle, short[] pcm, int count, String language);
+  /** Returns a UTF-8 JSON array of word events ({"text": ...}), or null on failure/cancellation. */
+  static native byte[] decode(long handle, short[] pcm, int count, String language, long job);
+
+  /** Requests cooperative cancellation of the decode running for [job] (0 is a no-op). */
+  static native void abort(long job);
 
   /** Loads tinylid (with the Silero VAD); returns a native handle or 0 on failure. */
   static native long lidLoad(String lid_path, String vad_path);

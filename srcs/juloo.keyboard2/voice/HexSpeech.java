@@ -34,14 +34,18 @@ public final class HexSpeech
     return tinyAsr.stream_start(languages);
   }
 
-  /** Transcribes [pcm] in [languages]: one code, or a comma-separated list to detect among. */
+  /** Transcribes [pcm] in [languages]: one code, or a comma-separated list to detect among. [job] is
+      the cooperative cancellation id passed to [abort] (0 = not cancellable). */
   public String decode(short[] pcm, int count, String languages, long job)
   {
-    return tinyAsr.decode(pcm, count, languages);
+    return tinyAsr.decode(pcm, count, languages, job);
   }
 
-  /** tinyasr has no cancellation API; a cancelled decode's result is discarded by the caller. */
-  public void abort(long job) {}
+  /** Requests cooperative cancellation of the batch decode running for [job]. */
+  public void abort(long job)
+  {
+    tinyAsr.abort(job);
+  }
 
   /** Lowercase trimmed language code or comma-separated list; "auto" when none. */
   public static String normalizeLanguage(String language)

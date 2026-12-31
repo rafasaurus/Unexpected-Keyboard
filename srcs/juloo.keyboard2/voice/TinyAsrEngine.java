@@ -8,6 +8,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -49,6 +51,11 @@ public final class TinyAsrEngine
   private static final int REPLAY_CHUNK = 3200;
   /** RMS (0..1) below which a chunk counts as silence for the language-switch pause check. */
   private static final float SILENCE_RMS = 0.012f;
+  /** Adaptive voice threshold is max(SILENCE_RMS, noise floor * this factor). */
+  private static final float NOISE_FLOOR_FACTOR = 2.5f;
+  /** Slow background-RMS envelope rates per chunk (quiet chunks fall fast, loud ones barely rise). */
+  private static final float NOISE_FLOOR_UP = 0.005f;
+  private static final float NOISE_FLOOR_DOWN = 0.25f;
   /** Silence after speech (0.5 s) that triggers a language check in primary mode. */
   private static final int PAUSE_SILENCE_SAMPLES = 8000;
   /** Confidence tinylid must have to switch the session's language during a dictation. */
@@ -57,6 +64,10 @@ public final class TinyAsrEngine
   private static final int MAX_HOLD_SAMPLES = 96000;
   /** Fresh audio required before asking the detector again while holding. */
   private static final int HOLD_DETECT_STEP = 6400;
+  /** Batch segmentation frame (20 ms at 16 kHz). */
+  private static final int SEGMENT_FRAME_SAMPLES = 320;
+  /** Short silence kept in front of speech when bounding buffered audio. */
+  private static final int PREROLL_SAMPLES = 3200;
 
   /** Languages the bundled tinyasr models cover, in the order automatic detection lists them. */
   public static final String[] LANGUAGES = { "en", "ru", "uk", "hy", "ka" };
@@ -178,6 +189,123 @@ public final class TinyAsrEngine
     }
   }
 
+  /** The candidate matching [language] (case-insensitive), or null when it is not listed. */
+  static String candidate_language(String[] candidates, String language)
+  {
+    if (candidates == null || language == null)
+      return null;
+    String trimmed = language.trim();
+    for (String candidate : candidates)
+      if (candidate.equalsIgnoreCase(trimmed))
+        return candidate;
+    return null;
+  }
+
+  /** The listed candidate tinylid confidently identified in [raw] ("hy|0.93"), or null when the result
+      is missing, unlisted, or below SWITCH_MIN_P. Confidence is required both to keep and to switch. */
+  static String confident_detection(String[] candidates, String raw)
+  {
+    String detected = lid_language(raw);
+    if (detected == null || lid_probability(raw) < SWITCH_MIN_P)
+      return null;
+    return candidate_language(candidates, detected);
+  }
+
+  /** Language for a batch speech segment in a primary ("!") spec: keep [current] unless tinylid
+      confidently detects another listed candidate. */
+  static String segment_language(String current, String[] candidates, String raw)
+  {
+    String confident = confident_detection(candidates, raw);
+    return confident != null ? confident : current;
+  }
+
+  /** Root-mean-square level (0..1) of [count] samples starting at [offset]. */
+  static float rms_of(short[] pcm, int offset, int count)
+  {
+    if (count <= 0)
+      return 0f;
+    double sum = 0;
+    for (int i = 0; i < count; i++)
+    {
+      double sample = pcm[offset + i] / 32768.0;
+      sum += sample * sample;
+    }
+    return (float) Math.sqrt(sum / count);
+  }
+
+  /** Splits [pcm] into speech segments separated by at least PAUSE_SILENCE_SAMPLES of silence, using
+      fixed SILENCE_RMS frames. Returns {start, end} pairs (end exclusive); empty when all is silent. */
+  static int[][] speech_segments(short[] pcm, int count)
+  {
+    if (pcm == null || count <= 0)
+      return new int[0][];
+    if (count > pcm.length)
+      count = pcm.length;
+    ArrayList<int[]> segments = new ArrayList<int[]>();
+    int segment_start = -1;
+    int segment_end = -1;
+    int silence_run = 0;
+    for (int start = 0; start < count; start += SEGMENT_FRAME_SAMPLES)
+    {
+      int n = Math.min(SEGMENT_FRAME_SAMPLES, count - start);
+      boolean voiced = rms_of(pcm, start, n) >= SILENCE_RMS;
+      if (voiced)
+      {
+        if (segment_start < 0)
+          segment_start = start;
+        segment_end = start + n;
+        silence_run = 0;
+      }
+      else if (segment_start >= 0)
+      {
+        silence_run += n;
+        if (silence_run >= PAUSE_SILENCE_SAMPLES)
+        {
+          segments.add(new int[] { segment_start, segment_end });
+          segment_start = -1;
+          segment_end = -1;
+          silence_run = 0;
+        }
+      }
+    }
+    if (segment_start >= 0)
+      segments.add(new int[] { segment_start, segment_end });
+    return segments.toArray(new int[segments.size()][]);
+  }
+
+  /** Adaptive voice-activity threshold: never below the fixed silence floor. */
+  static float voice_threshold(float noise_floor)
+  {
+    return Math.max(SILENCE_RMS, noise_floor * NOISE_FLOOR_FACTOR);
+  }
+
+  static boolean is_voiced(float level, float noise_floor)
+  {
+    return level >= voice_threshold(noise_floor);
+  }
+
+  /** Slow background-RMS envelope: rises slowly on loud chunks (so speech barely raises it), falls
+      quickly toward quieter ones. */
+  static float update_noise_floor(float floor, float level)
+  {
+    float alpha = level < floor ? NOISE_FLOOR_DOWN : NOISE_FLOOR_UP;
+    return floor + (level - floor) * alpha;
+  }
+
+  /** Whether [voiced_samples] of newly held/auto audio justify a tinylid attempt. */
+  static boolean detect_due(int voiced_samples, int last_detect_voiced)
+  {
+    return voiced_samples >= DETECT_SAMPLES
+        && voiced_samples - last_detect_voiced >= HOLD_DETECT_STEP;
+  }
+
+  /** Voiced audio or the bounded stored window ends a primary-mode hold. */
+  static boolean hold_cap_reached(int voiced_samples, int stored_samples)
+  {
+    return voiced_samples >= MAX_HOLD_SAMPLES
+        || stored_samples >= MAX_HOLD_SAMPLES + PREROLL_SAMPLES;
+  }
+
   /** Loads the engine ahead of a dictation: the one model for a single code, else the language
       detector. Call from a worker thread. */
   public boolean prepare(String language_spec)
@@ -240,9 +368,22 @@ public final class TinyAsrEngine
   /** Transcribes [pcm] (16 kHz mono shorts) in the given language spec; null on failure. */
   public String decode(short[] pcm, int count, String language_spec)
   {
+    return decode(pcm, count, language_spec, 0L);
+  }
+
+  /** Transcribes [pcm] (16 kHz mono shorts) in the given language spec; [job] is the cooperative
+      cancellation id passed to [abort] (0 = not cancellable); null on failure or cancellation. */
+  public String decode(short[] pcm, int count, String language_spec, long job)
+  {
     synchronized (_lock)
     {
+      if (pcm == null || count <= 0)
+        return null;
+      if (count > pcm.length)
+        count = pcm.length;
       String[] candidates = candidates_of(language_spec);
+      if (primary_mode(language_spec) && candidates.length > 1)
+        return decode_primary_locked(pcm, count, candidates, job);
       String language;
       if (candidates.length == 1)
       {
@@ -252,57 +393,98 @@ public final class TinyAsrEngine
       {
         if (!ensure_lid_locked())
           return null;
-        language = lid_language(TinyAsrNative.lidDetect(_lid_handle, pcm, count, join(candidates)));
+        String raw = TinyAsrNative.lidDetect(_lid_handle, pcm, count, join(candidates));
+        language = lid_language(raw);
         if (language == null || !contains(candidates, language))
         {
-          if (primary_mode(language_spec))
-            language = candidates[0];
-          else
-          {
-            Log.w(TAG, "Language detection failed for " + language_spec);
-            return null;
-          }
+          Log.w(TAG, "Language detection failed for " + language_spec);
+          return null;
         }
         Log.i(TAG, "Detected language=" + language);
       }
-      if (!ensure_loaded_locked(language))
-        return null;
-      byte[] json = TinyAsrNative.decode(_handle, pcm, count, language);
-      schedule_release_locked();
-      if (json == null)
-      {
-        Log.w(TAG, "tinyasr decode failed");
-        return null;
-      }
-      try
-      {
-        return join_text(new String(json, StandardCharsets.UTF_8));
-      }
-      catch (JSONException e)
-      {
-        Log.w(TAG, "Unreadable tinyasr transcript", e);
-        return null;
-      }
+      return decode_one_locked(pcm, count, language, job);
     }
   }
 
-  /** Joins the "text" fields of tinyasr's word events into one space-separated transcript. */
+  /** Primary-mode batch decode: split at pauses, keep the layout language initially and only switch a
+      segment's language when tinylid is confident about another candidate. */
+  private String decode_primary_locked(short[] pcm, int count, String[] candidates, long job)
+  {
+    int[][] segments = speech_segments(pcm, count);
+    if (segments.length == 0)
+    {
+      Log.i(TAG, "No speech segments; falling back to " + candidates[0]);
+      return decode_one_locked(pcm, count, candidates[0], job);
+    }
+    boolean lid_ready = ensure_lid_locked();
+    if (!lid_ready)
+      Log.w(TAG, "Language detector unavailable; keeping " + candidates[0]);
+    String current = candidates[0];
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < segments.length; i++)
+    {
+      int start = segments[i][0];
+      int end = segments[i][1];
+      short[] segment = (start == 0 && end == count)
+          ? pcm : Arrays.copyOfRange(pcm, start, end);
+      int segment_count = end - start;
+      if (lid_ready)
+      {
+        String raw = TinyAsrNative.lidDetect(_lid_handle, segment, segment_count,
+            join(candidates));
+        String chosen = segment_language(current, candidates, raw);
+        if (!chosen.equals(current))
+          Log.i(TAG, "Segment language=" + chosen);
+        current = chosen;
+      }
+      String text = decode_one_locked(segment, segment_count, current, job);
+      if (text == null)
+        return null;
+      if (!text.isEmpty())
+      {
+        if (out.length() > 0)
+          out.append(' ');
+        out.append(text);
+      }
+    }
+    return out.toString().trim();
+  }
+
+  private String decode_one_locked(short[] pcm, int count, String language, long job)
+  {
+    if (!ensure_loaded_locked(language))
+      return null;
+    byte[] json = TinyAsrNative.decode(_handle, pcm, count, language, job);
+    schedule_release_locked();
+    if (json == null)
+    {
+      Log.w(TAG, "tinyasr decode failed");
+      return null;
+    }
+    try
+    {
+      return join_text(new String(json, StandardCharsets.UTF_8));
+    }
+    catch (JSONException e)
+    {
+      Log.w(TAG, "Unreadable tinyasr transcript", e);
+      return null;
+    }
+  }
+
+  /** Requests cooperative cancellation of the batch decode running for [job]. */
+  public void abort(long job)
+  {
+    TinyAsrNative.abort(job);
+  }
+
+  /** Joins the "text" fields of tinyasr's word events into one transcript, honouring "join". */
   static String join_text(String json) throws JSONException
   {
     JSONArray events = new JSONArray(json);
     StringBuilder out = new StringBuilder();
     for (int i = 0; i < events.length(); i++)
-    {
-      JSONObject event = events.optJSONObject(i);
-      if (event == null)
-        continue;
-      String text = event.optString("text", "");
-      if (text.isEmpty())
-        continue;
-      if (out.length() > 0)
-        out.append(' ');
-      out.append(text);
-    }
+      append_word(out, events.optJSONObject(i));
     return out.toString().trim();
   }
 
@@ -472,23 +654,29 @@ public final class TinyAsrEngine
     }
   }
 
+  /** Appends one word's text, omitting the separating space when tinyasr marked it "join". */
+  static void append_word_text(StringBuilder out, String text, boolean join)
+  {
+    if (text == null || text.isEmpty())
+      return;
+    if (out.length() > 0 && !join)
+      out.append(' ');
+    out.append(text);
+  }
+
+  private static void append_word(StringBuilder out, JSONObject word)
+  {
+    if (word == null)
+      return;
+    append_word_text(out, word.optString("text", ""), word.optBoolean("join", false));
+  }
+
   private static void append_words(StringBuilder out, JSONArray words)
   {
     if (words == null)
       return;
     for (int i = 0; i < words.length(); i++)
-    {
-      JSONObject word = words.optJSONObject(i);
-      if (word == null)
-        continue;
-      String text = word.optString("text", "");
-      if (text.isEmpty())
-        continue;
-      boolean join = word.optBoolean("join", false);
-      if (out.length() > 0 && !join)
-        out.append(' ');
-      out.append(text);
-    }
+      append_word(out, words.optJSONObject(i));
   }
 
   private static void copy_words(JSONArray dst, JSONArray src) throws JSONException
@@ -522,8 +710,15 @@ public final class TinyAsrEngine
     private int _silence;
     /** Primary mode: audio after a pause is held until its language is decided. */
     private boolean _hold;
-    private boolean _hold_voiced;
-    private int _last_detect_len;
+    private int _hold_voiced_samples;
+    private int _hold_leading_silence;
+    private int _last_detect_voiced;
+    /** Adaptive background-RMS envelope, starting at the fixed silence threshold. */
+    private float _noise_floor = SILENCE_RMS / NOISE_FLOOR_FACTOR;
+    /** Auto mode before the session opens: voiced audio and leading silence tracking. */
+    private int _auto_voiced_samples;
+    private int _auto_last_detect_voiced;
+    private int _auto_leading_silence;
 
     Stream(String[] candidates, boolean primary_switch)
     {
@@ -538,19 +733,29 @@ public final class TinyAsrEngine
         return null;
       synchronized (_lock)
       {
+        if (_done || _failed)
+          return null;
+        boolean voiced = false;
+        if (_primary_switch || _session == 0)
+          voiced = classify_voiced_locked(pcm, offset, count);
         if (_hold)
         {
           append_buffer(pcm, offset, count);
-          if (rms(pcm, offset, count) >= SILENCE_RMS)
-            _hold_voiced = true;
+          if (voiced)
+            _hold_voiced_samples += count;
+          else if (_hold_voiced_samples == 0)
+            _hold_leading_silence += count;
+          trim_hold_silence_locked();
           schedule_release_locked();
           return hold_push_locked();
         }
         if (_session == 0)
         {
           append_buffer(pcm, offset, count);
-          if (_buffered < DETECT_SAMPLES)
+          track_auto_buffer_locked(voiced, count);
+          if (!detect_due(_auto_voiced_samples, _auto_last_detect_voiced))
             return null;
+          _auto_last_detect_voiced = _auto_voiced_samples;
           if (!open_from_buffer_locked())
             return null;
           schedule_release_locked();
@@ -560,7 +765,7 @@ public final class TinyAsrEngine
         schedule_release_locked();
         String result = apply_events(bytes);
         if (_primary_switch)
-          track_pause_locked(pcm, offset, count);
+          track_pause_locked(voiced, count);
         return result;
       }
     }
@@ -573,35 +778,51 @@ public final class TinyAsrEngine
         if (_done)
           return _display;
         _done = true;
-        if (_failed)
-          return null;
-        if (_hold && _buffered > 0)
+        try
         {
-          if (!ensure_lid_locked())
+          if (_failed)
             return null;
-          String raw = TinyAsrNative.lidDetect(_lid_handle, _buffer, _buffered, join(_candidates));
-          String detected = lid_language(raw);
-          float p = lid_probability(raw);
-          if (detected != null && !detected.equals(_language)
-              && contains(_candidates, detected) && p >= SWITCH_MIN_P)
+          if (_hold && _buffered > 0)
           {
-            if (!switch_session_locked(detected))
-              return null;
+            String chosen = null;
+            if (_hold_voiced_samples >= DETECT_SAMPLES)
+            {
+              if (!ensure_lid_locked())
+                return null;
+              String raw = TinyAsrNative.lidDetect(_lid_handle, _buffer, _buffered,
+                  join(_candidates));
+              chosen = confident_detection(_candidates, raw);
+            }
+            if (chosen != null && !chosen.equals(_language))
+            {
+              if (!switch_session_locked(chosen))
+                return null;
+            }
+            replay_buffer_locked();
           }
-          replay_buffer_locked();
+          if (_session == 0 && _buffered > 0 && !open_from_buffer_locked())
+            return null;
+          if (_session == 0)
+            return null;
+          byte[] bytes = TinyAsrNative.sessionFinish(_session);
+          apply_events(bytes);
+          _display = build_display();
+          return _display;
         }
-        if (_session == 0 && _buffered > 0 && !open_from_buffer_locked())
-          return null;
-        if (_session == 0)
-          return null;
-        byte[] bytes = TinyAsrNative.sessionFinish(_session);
-        apply_events(bytes);
-        close_session_locked();
-        schedule_release_locked();
-        _buffer = null;
-        _buffered = 0;
-        _display = build_display();
-        return _display;
+        finally
+        {
+          close_session_locked();
+          _buffer = null;
+          _buffered = 0;
+          _hold = false;
+          _hold_voiced_samples = 0;
+          _hold_leading_silence = 0;
+          _last_detect_voiced = 0;
+          _auto_voiced_samples = 0;
+          _auto_last_detect_voiced = 0;
+          _auto_leading_silence = 0;
+          schedule_release_locked();
+        }
       }
     }
 
@@ -615,27 +836,138 @@ public final class TinyAsrEngine
         _buffer = null;
         _buffered = 0;
         _hold = false;
-        _hold_voiced = false;
+        _hold_voiced_samples = 0;
+        _hold_leading_silence = 0;
+        _last_detect_voiced = 0;
+        _auto_voiced_samples = 0;
+        _auto_last_detect_voiced = 0;
+        _auto_leading_silence = 0;
+        _voiced = false;
+        _silence = 0;
         _partial = new JSONArray();
         _committed.setLength(0);
         _display = "";
       }
     }
 
-    private float rms(short[] pcm, int offset, int count)
+    /** The open session's language, or null when no session is open. */
+    public String current_language()
     {
-      double sum = 0;
-      for (int i = 0; i < count; i++)
+      synchronized (_lock)
       {
-        double sample = pcm[offset + i] / 32768.0;
-        sum += sample * sample;
+        return _language;
       }
-      return (float) Math.sqrt(sum / count);
     }
 
-    private void track_pause_locked(short[] pcm, int offset, int count)
+    /** True while held audio awaits a language decision in primary mode. */
+    public boolean detection_pending()
     {
-      if (rms(pcm, offset, count) >= SILENCE_RMS)
+      synchronized (_lock)
+      {
+        return _hold;
+      }
+    }
+
+    /** Forces [language] (one of the candidates) for the rest of the recording: finishes the current
+        session, opens the target and drops any held audio without replay. */
+    public boolean override_language(String language)
+    {
+      synchronized (_lock)
+      {
+        if (_done || _failed)
+          return false;
+        String target = candidate_language(_candidates, language);
+        if (target == null)
+          return false;
+        clear_hold_locked();
+        if (!switch_session_locked(target))
+          return false;
+        schedule_release_locked();
+        return true;
+      }
+    }
+
+    private void clear_hold_locked()
+    {
+      _hold = false;
+      _hold_voiced_samples = 0;
+      _hold_leading_silence = 0;
+      _last_detect_voiced = 0;
+      _voiced = false;
+      _silence = 0;
+      _buffer = null;
+      _buffered = 0;
+    }
+
+    private boolean classify_voiced_locked(short[] pcm, int offset, int count)
+    {
+      float level = rms_of(pcm, offset, count);
+      boolean voiced = is_voiced(level, _noise_floor);
+      _noise_floor = update_noise_floor(_noise_floor, level);
+      return voiced;
+    }
+
+    private void trim_hold_silence_locked()
+    {
+      if (_hold_voiced_samples == 0 && _hold_leading_silence > PREROLL_SAMPLES)
+      {
+        int drop = _hold_leading_silence - PREROLL_SAMPLES;
+        drop_buffer_prefix(drop);
+        _hold_leading_silence -= drop;
+      }
+    }
+
+    private void track_auto_buffer_locked(boolean voiced, int count)
+    {
+      if (voiced)
+      {
+        _auto_voiced_samples += count;
+      }
+      else if (_auto_voiced_samples == 0)
+      {
+        _auto_leading_silence += count;
+        if (_auto_leading_silence > PREROLL_SAMPLES)
+        {
+          int drop = _auto_leading_silence - PREROLL_SAMPLES;
+          drop_buffer_prefix(drop);
+          _auto_leading_silence -= drop;
+        }
+      }
+      if (_buffered > MAX_HOLD_SAMPLES)
+      {
+        int excess = _buffered - MAX_HOLD_SAMPLES;
+        int drop_silence = Math.min(excess,
+            Math.max(0, _auto_leading_silence - PREROLL_SAMPLES));
+        if (drop_silence > 0)
+        {
+          drop_buffer_prefix(drop_silence);
+          _auto_leading_silence -= drop_silence;
+          excess -= drop_silence;
+        }
+        if (excess > 0)
+        {
+          drop_buffer_prefix(excess);
+          _auto_leading_silence = Math.max(0, _auto_leading_silence - excess);
+        }
+      }
+    }
+
+    private void drop_buffer_prefix(int drop)
+    {
+      if (drop <= 0)
+        return;
+      if (drop >= _buffered)
+      {
+        _buffered = 0;
+        return;
+      }
+      System.arraycopy(_buffer, drop, _buffer, 0, _buffered - drop);
+      _buffered -= drop;
+    }
+
+    private void track_pause_locked(boolean voiced, int count)
+    {
+      if (voiced)
       {
         _voiced = true;
         _silence = 0;
@@ -647,10 +979,11 @@ public final class TinyAsrEngine
       if (_silence >= PAUSE_SILENCE_SAMPLES)
       {
         _hold = true;
-        _hold_voiced = false;
+        _hold_voiced_samples = 0;
+        _hold_leading_silence = 0;
+        _last_detect_voiced = 0;
         _voiced = false;
         _silence = 0;
-        _last_detect_len = 0;
         _buffer = null;
         _buffered = 0;
         Log.i(TAG, "Streaming pause: checking language");
@@ -659,35 +992,26 @@ public final class TinyAsrEngine
 
     private String hold_push_locked()
     {
-      if (_buffered < DETECT_SAMPLES)
-        return null;
-      if (_buffered < MAX_HOLD_SAMPLES && _buffered - _last_detect_len < HOLD_DETECT_STEP)
-        return null;
-      _last_detect_len = _buffered;
-      if (!ensure_lid_locked())
+      if (detect_due(_hold_voiced_samples, _last_detect_voiced))
       {
-        _failed = true;
-        return null;
-      }
-      String raw = TinyAsrNative.lidDetect(_lid_handle, _buffer, _buffered, join(_candidates));
-      String detected = lid_language(raw);
-      float p = lid_probability(raw);
-      if (detected != null && contains(_candidates, detected))
-      {
-        if (detected.equals(_language))
+        _last_detect_voiced = _hold_voiced_samples;
+        if (!ensure_lid_locked())
         {
-          replay_buffer_locked();
-          return update_display();
+          _failed = true;
+          return null;
         }
-        if (p >= SWITCH_MIN_P)
+        String raw = TinyAsrNative.lidDetect(_lid_handle, _buffer, _buffered,
+            join(_candidates));
+        String confident = confident_detection(_candidates, raw);
+        if (confident != null)
         {
-          if (!switch_session_locked(detected))
+          if (!confident.equals(_language) && !switch_session_locked(confident))
             return null;
           replay_buffer_locked();
           return update_display();
         }
       }
-      if (_buffered >= MAX_HOLD_SAMPLES)
+      if (hold_cap_reached(_hold_voiced_samples, _buffered))
       {
         replay_buffer_locked();
         return update_display();
@@ -703,10 +1027,11 @@ public final class TinyAsrEngine
         apply_events(TinyAsrNative.sessionPush(_session, _buffer, off, n));
       }
       _hold = false;
-      _voiced = _hold_voiced;
-      _hold_voiced = false;
+      _voiced = _hold_voiced_samples > 0;
+      _hold_voiced_samples = 0;
+      _hold_leading_silence = 0;
+      _last_detect_voiced = 0;
       _silence = 0;
-      _last_detect_len = 0;
       _buffer = null;
       _buffered = 0;
     }
@@ -751,8 +1076,10 @@ public final class TinyAsrEngine
         _failed = true;
         return false;
       }
-      String detected = lid_language(TinyAsrNative.lidDetect(_lid_handle, _buffer, _buffered, join(_candidates)));
-      if (detected == null || !contains(_candidates, detected))
+      String raw = TinyAsrNative.lidDetect(_lid_handle, _buffer, _buffered,
+          join(_candidates));
+      String detected = candidate_language(_candidates, lid_language(raw));
+      if (detected == null)
         return false; // no speech yet (or nothing matched): keep buffering and retry
       if (!open_stream_locked(this, detected))
       {
@@ -767,6 +1094,9 @@ public final class TinyAsrEngine
       }
       _buffer = null;
       _buffered = 0;
+      _auto_voiced_samples = 0;
+      _auto_last_detect_voiced = 0;
+      _auto_leading_silence = 0;
       return true;
     }
 
