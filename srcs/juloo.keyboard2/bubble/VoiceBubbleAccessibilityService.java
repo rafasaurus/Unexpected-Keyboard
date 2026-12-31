@@ -66,9 +66,12 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
   {
     super.onServiceConnected();
     _instance = this;
-    evaluateAndNotify();
-    _handler.removeCallbacks(_evaluateTask);
-    _handler.postDelayed(_evaluateTask, 300L);
+    if (bubbleEnabled())
+    {
+      evaluateAndNotify();
+      _handler.removeCallbacks(_evaluateTask);
+      _handler.postDelayed(_evaluateTask, 300L);
+    }
   }
 
   @Override
@@ -106,6 +109,16 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
     return service.focusedInput() != null;
   }
 
+  /** Snapshot of the currently focused editable node (used to verify it is still the same field
+      when the transcript is delivered), or null. */
+  static AccessibilityNodeInfo captureTarget()
+  {
+    VoiceBubbleAccessibilityService service = _instance;
+    if (service == null)
+      return null;
+    return service.focusedInput();
+  }
+
   /** The package of the currently active window, or null when unknown. */
   static String focusedPackage()
   {
@@ -133,15 +146,17 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
   }
 
   /** Inserts [text] into the focused editable field (replacing its selection) of the active app.
-      Returns false when the service is off or no focused text field could be edited. */
-  public static boolean insertText(String text)
+      When [expectedKey] is not null the focused node must still be the same one captured when the
+      recording started. Returns false when the service is off or no focused text field could be
+      edited. */
+  public static boolean insertText(String text, AccessibilityNodeInfo expectedTarget)
   {
     VoiceBubbleAccessibilityService service = _instance;
     if (service == null || text == null || text.isEmpty())
       return false;
     try
     {
-      return service.insert(text);
+      return service.insert(text, expectedTarget);
     }
     catch (RuntimeException e)
     {
@@ -183,13 +198,17 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
         return null;
       }
     }
-    return node != null && settable(node) ? node : null;
+    if (node == null || !settable(node) || node.isPassword())
+      return null;
+    return node;
   }
 
-  private boolean insert(String text)
+  private boolean insert(String text, AccessibilityNodeInfo expectedTarget)
   {
     AccessibilityNodeInfo node = focusedInput();
     if (node == null)
+      return false;
+    if (expectedTarget != null && !expectedTarget.equals(node))
       return false;
     return setText(node, text);
   }
@@ -212,19 +231,28 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
       return false;
     try
     {
-      node.refresh();
+      if (!node.refresh())
+        return false;
       if (node.isPassword() || !node.isEnabled() || !node.isVisibleToUser())
         return false;
+      int selStart = node.getTextSelectionStart();
+      int selEnd = node.getTextSelectionEnd();
       String base;
       if (Build.VERSION.SDK_INT >= 26 && node.isShowingHintText())
         base = "";
       else
       {
         CharSequence existing = node.getText();
-        base = existing == null ? "" : existing.toString();
+        if (existing == null)
+        {
+          // Unavailable text may hide real content; only trust it when the selection says empty.
+          if (selStart != 0 || selEnd != 0)
+            return false;
+          base = "";
+        }
+        else
+          base = existing.toString();
       }
-      int selStart = node.getTextSelectionStart();
-      int selEnd = node.getTextSelectionEnd();
       if (selStart < 0 || selEnd < 0 || selStart > base.length() || selEnd > base.length())
       {
         if (!base.isEmpty())

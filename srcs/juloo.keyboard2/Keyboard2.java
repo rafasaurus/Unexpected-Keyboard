@@ -173,24 +173,40 @@ public class Keyboard2 extends InputMethodService
   }
 
   /** Commits [text] through this keyboard's active InputConnection when it is bound to the
-      focused text field (used by the floating voice bubble when accessibility is off). */
-  public static boolean commitTextToActiveField(String text)
+      focused text field (used by the floating voice bubble). Never commits into a password
+      field, and requires [expectedPackage] to match the current editor when known. */
+  public static boolean commitTextToActiveField(String text, String expectedPackage)
   {
     Keyboard2 keyboard = _instance;
     if (keyboard == null || text == null || text.isEmpty())
       return false;
     try
     {
+      EditorInfo info = keyboard.getCurrentInputEditorInfo();
+      if (info == null)
+        return false;
+      int inputType = info.inputType;
+      int typeClass = inputType & InputType.TYPE_MASK_CLASS;
+      int variation = inputType & InputType.TYPE_MASK_VARIATION;
+      if (typeClass == InputType.TYPE_CLASS_TEXT
+          && (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+              || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+              || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
+        return false;
+      if (typeClass == InputType.TYPE_CLASS_NUMBER
+          && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        return false;
+      if (expectedPackage != null && info.packageName != null
+          && !expectedPackage.equals(info.packageName.toString()))
+        return false;
       InputConnection connection = keyboard.getCurrentInputConnection();
       if (connection == null)
         return false;
-      boolean ok = connection.commitText(text, 1);
-      Log.i("Unexpected/VoiceBubble", "keyboard fallback commitText ok=" + ok);
-      return ok;
+      return connection.commitText(text, 1);
     }
     catch (RuntimeException e)
     {
-      Log.w("Unexpected/VoiceBubble", "keyboard fallback commitText failed", e);
+      Log.w("Unexpected/VoiceBubble", "keyboard commitText failed", e);
       return false;
     }
   }

@@ -37,8 +37,8 @@ import juloo.keyboard2.R;
 import juloo.keyboard2.voice.TinyAsrEngine;
 
 /** An experimental floating microphone bubble that dictates over other apps and keyboards. The
-    transcript goes into the focused text field through VoiceBubbleAccessibilityService, falling
-    back to the keyboard's active InputConnection when the accessibility service is not available. */
+    transcript is committed through the bound keyboard's InputConnection when available, else
+    inserted into the focused text field through VoiceBubbleAccessibilityService. */
 public final class VoiceBubbleService extends Service implements HexVoiceInput.Host
 {
   private static final String TAG = "Unexpected/VoiceBubble";
@@ -66,6 +66,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   private volatile boolean _destroyed;
   private ValueAnimator _snap;
   private String _targetPackage;
+  private android.view.accessibility.AccessibilityNodeInfo _targetNode;
 
   public static void start(Context context)
   {
@@ -153,7 +154,6 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       toggle();
     });
     _bubble.setOnTouchListener(this::onBubbleTouch);
-    Log.i(TAG, "bubble prepared at x=" + _params.x + " y=" + _params.y + " size=" + size);
     // Only show the bubble while an editable field has input focus. When the accessibility
     // service is not connected queryTextFieldFocus() returns true (always-visible fallback).
     boolean focused = VoiceBubbleAccessibilityService.queryTextFieldFocus();
@@ -198,7 +198,16 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     // Visible and active only while a text field is focused (or a recording is running).
     boolean show = focused || recording;
     updateBubbleVisibility(show);
-    setActive(show);
+    if (!show)
+      setActive(false);
+    else if (!_foreground && _bubble != null)
+    {
+      // Wait until the overlay has actually been laid out/visible before asking for foreground.
+      _bubble.post(() -> {
+        if (!_destroyed && _textFieldFocused)
+          setActive(true);
+      });
+    }
   }
 
   /** Voice bubble active state: foreground + notification only while it can be used; otherwise the
@@ -446,11 +455,10 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
 
   private void cancelSnap()
   {
-    if (_snap != null)
-    {
-      _snap.cancel();
-      _snap = null;
-    }
+    ValueAnimator snap = _snap;
+    _snap = null;
+    if (snap != null)
+      snap.cancel();
   }
 
   /** Animates the bubble to the nearest vertical screen edge (left or right wall). */
@@ -467,6 +475,13 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     cancelSnap();
     if (startX == targetX)
     {
+      try
+      {
+        _window.updateViewLayout(_bubble, _params);
+      }
+      catch (RuntimeException ignored)
+      {
+      }
       savePosition();
       return;
     }
@@ -490,8 +505,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       @Override
       public void onAnimationEnd(android.animation.Animator animation)
       {
-        if (_snap == animation)
-          _snap = null;
+        if (_snap != animation)
+          return; // cancelled by a new touch: keep the current position
+        _snap = null;
         if (_params != null)
         {
           _params.x = targetX;
@@ -539,6 +555,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       }
     }
     _targetPackage = VoiceBubbleAccessibilityService.focusedPackage();
+    _targetNode = VoiceBubbleAccessibilityService.captureTarget();
     String language = languageSpec();
     boolean streaming = streaming();
     try
@@ -622,6 +639,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     if (state == HexVoiceInput.State.IDLE)
     {
       _targetPackage = null;
+      _targetNode = null;
       // Session ended: re-evaluate input focus and hide the bubble if no text field is focused.
       _textFieldFocused = VoiceBubbleAccessibilityService.queryTextFieldFocus();
       applyTextFieldFocus(_textFieldFocused);
@@ -683,9 +701,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       Toast.makeText(this, R.string.toast_voice_bubble_insert_failed, Toast.LENGTH_LONG).show();
       return;
     }
-    if (Keyboard2.commitTextToActiveField(text))
+    if (Keyboard2.commitTextToActiveField(text, expected))
       return;
-    if (VoiceBubbleAccessibilityService.insertText(text))
+    if (VoiceBubbleAccessibilityService.insertText(text, _targetNode))
       return;
     Toast.makeText(this, VoiceBubbleAccessibilityService.isConnected()
         ? R.string.toast_voice_bubble_insert_failed
