@@ -27,8 +27,8 @@ android {
     applicationId = "com.rafael.unexpectedkeyboard.hex"
     minSdk = 21
     targetSdk { version = release(36) }
-    versionCode = 80
-    versionName = "2.8.1"
+    versionCode = 82
+    versionName = "2.9.0"
 
     ndk {
       abiFilters += "arm64-v8a"
@@ -163,6 +163,7 @@ val buildTinyAsrJni by tasks.registering(Exec::class) {
   dependsOn(buildTinyAsrRust)
   inputs.file(projectDir.resolve("cpp/tinyasr/tinyasr_jni.c"))
   inputs.dir(projectDir.resolve("cpp/tinyasr/include"))
+  inputs.file(tinyasrRustDir.map { it.file("aarch64-linux-android/release/libtinyasr.a") })
   inputs.property("target", "generic")
   val output = tinyasrJniLibsDir.get().asFile.resolve("arm64-v8a/libtinyasrjni.so")
   output.parentFile.mkdirs()
@@ -177,7 +178,8 @@ val buildTinyAsrJni by tasks.registering(Exec::class) {
       projectDir.resolve("cpp/tinyasr/tinyasr_jni.c").absolutePath,
       tinyasrRustDir.get().asFile.resolve("aarch64-linux-android/release/libtinyasr.a").absolutePath,
       "-o", output.absolutePath,
-      "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"
+      "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections",
+      "-Wl,-z,max-page-size=16384"
     )
   )
 }
@@ -187,6 +189,7 @@ val buildTinyAsrJniV82 by tasks.registering(Exec::class) {
   dependsOn(buildTinyAsrRustV82)
   inputs.file(projectDir.resolve("cpp/tinyasr/tinyasr_jni.c"))
   inputs.dir(projectDir.resolve("cpp/tinyasr/include"))
+  inputs.file(tinyasrRustV82Dir.map { it.file("aarch64-linux-android/release/libtinyasr.a") })
   inputs.property("target", "armv8.2a")
   val output = tinyasrJniLibsV82Dir.get().asFile.resolve("arm64-v8a/libtinyasrjni_v82.so")
   output.parentFile.mkdirs()
@@ -202,7 +205,8 @@ val buildTinyAsrJniV82 by tasks.registering(Exec::class) {
       projectDir.resolve("cpp/tinyasr/tinyasr_jni.c").absolutePath,
       tinyasrRustV82Dir.get().asFile.resolve("aarch64-linux-android/release/libtinyasr.a").absolutePath,
       "-o", output.absolutePath,
-      "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"
+      "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections",
+      "-Wl,-z,max-page-size=16384"
     )
   )
 }
