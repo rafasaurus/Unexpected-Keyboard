@@ -39,6 +39,9 @@ import juloo.keyboard2.suggestions.Suggestions;
 public class Keyboard2 extends InputMethodService
   implements SharedPreferences.OnSharedPreferenceChangeListener
 {
+  /** The bound IME instance, used by the floating voice bubble as a text insertion fallback. */
+  private static volatile Keyboard2 _instance;
+
   /** The view containing the keyboard and candidates view. */
   private ViewGroup _keyboard_container_view;
   private Keyboard2View _keyboard_layout_view;
@@ -137,6 +140,7 @@ public class Keyboard2 extends InputMethodService
   public void onCreate()
   {
     super.onCreate();
+    _instance = this;
     SharedPreferences prefs = DirectBootAwarePreferences.get_shared_preferences(this);
     _handler = new Handler(getMainLooper());
     _foldStateTracker = new FoldStateTracker(this);
@@ -160,10 +164,35 @@ public class Keyboard2 extends InputMethodService
 
   @Override
   public void onDestroy() {
+    if (_instance == this)
+      _instance = null;
     _voicePushToTalkActive = false;
     _hexVoiceInput.shutdown();
     _foldStateTracker.close();
     super.onDestroy();
+  }
+
+  /** Commits [text] through this keyboard's active InputConnection when it is bound to the
+      focused text field (used by the floating voice bubble when accessibility is off). */
+  public static boolean commitTextToActiveField(String text)
+  {
+    Keyboard2 keyboard = _instance;
+    if (keyboard == null || text == null || text.isEmpty())
+      return false;
+    try
+    {
+      InputConnection connection = keyboard.getCurrentInputConnection();
+      if (connection == null)
+        return false;
+      boolean ok = connection.commitText(text, 1);
+      Log.i("Unexpected/VoiceBubble", "keyboard fallback commitText ok=" + ok);
+      return ok;
+    }
+    catch (RuntimeException e)
+    {
+      Log.w("Unexpected/VoiceBubble", "keyboard fallback commitText failed", e);
+      return false;
+    }
   }
 
   private void create_keyboard_view()

@@ -12,12 +12,16 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.inputmethod.InputConnection;
 import android.widget.Toast;
@@ -26,12 +30,13 @@ import java.util.HashSet;
 import java.util.Set;
 import juloo.keyboard2.DirectBootAwarePreferences;
 import juloo.keyboard2.HexVoiceInput;
+import juloo.keyboard2.Keyboard2;
 import juloo.keyboard2.R;
 import juloo.keyboard2.voice.TinyAsrEngine;
 
 /** An experimental floating microphone bubble that dictates over other apps and keyboards. The
-    transcript goes into the focused text field through VoiceBubbleAccessibilityService, or to the
-    clipboard when that service is not enabled. */
+    transcript goes into the focused text field through VoiceBubbleAccessibilityService, falling
+    back to the keyboard's active InputConnection when the accessibility service is not available. */
 public final class VoiceBubbleService extends Service implements HexVoiceInput.Host
 {
   private static final String TAG = "Unexpected/VoiceBubble";
@@ -39,7 +44,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   private static final int NOTIFICATION_ID = 2;
   public static final String ACTION_STOP = "juloo.keyboard2.bubble.STOP";
   private static final String POS_PREFS = "voice_bubble";
+  private static volatile VoiceBubbleService _instance;
 
+  private Handler _mainHandler;
   private WindowManager _window;
   private BubbleView _bubble;
   private WindowManager.LayoutParams _params;
@@ -48,11 +55,16 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   private float _downRawY;
   private int _downParamsX;
   private int _downParamsY;
+  private int _touchSlop;
   private boolean _dragging;
   private boolean _added;
+  private boolean _textFieldFocused = true;
+  private HexVoiceInput.State _lastState = HexVoiceInput.State.IDLE;
+  private long _lastLevelLogMs;
 
   public static void start(Context context)
   {
+    Log.i(TAG, "start requested");
     Intent intent = new Intent(context, VoiceBubbleService.class);
     if (Build.VERSION.SDK_INT >= 26)
       context.startForegroundService(intent);
@@ -62,6 +74,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
 
   public static void stop(Context context)
   {
+    Log.i(TAG, "stop requested");
     context.stopService(new Intent(context, VoiceBubbleService.class));
   }
 
@@ -69,18 +82,47 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   public void onCreate()
   {
     super.onCreate();
+    _mainHandler = new Handler(Looper.getMainLooper());
+    _instance = this;
+    boolean hasMic = hasMicPermission();
+    boolean hasOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
+    Log.i(TAG, "onCreate sdk=" + Build.VERSION.SDK_INT + " mic=" + hasMic
+        + " overlay=" + hasOverlay);
+    if (!hasMic)
+    {
+      Log.w(TAG, "onCreate: RECORD_AUDIO permission missing; stopping");
+      Toast.makeText(this, R.string.toast_voice_permission_denied,
+          Toast.LENGTH_LONG).show();
+      // Still satisfy startForegroundService() before stopping so the system does not
+      // treat the start as a missed startForeground() call.
+      try
+      {
+        startForegroundQuietly(false);
+      }
+      catch (RuntimeException e)
+      {
+        Log.w(TAG, "Cannot start foreground service without microphone permission", e);
+      }
+      stopSelf();
+      return;
+    }
     try
     {
-      startForegroundQuietly();
+      startForegroundQuietly(true);
+      Log.i(TAG, "foreground service started");
     }
     catch (RuntimeException e)
     {
       Log.w(TAG, "Cannot start foreground service", e);
+      Toast.makeText(this, getString(R.string.toast_voice_input_failed,
+          e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage())),
+          Toast.LENGTH_LONG).show();
       stopSelf();
       return;
     }
-    if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this))
+    if (!hasOverlay)
     {
+      Log.w(TAG, "onCreate: overlay permission missing; stopping");
       Toast.makeText(this, R.string.toast_voice_bubble_no_overlay, Toast.LENGTH_LONG).show();
       stopSelf();
       return;
@@ -88,32 +130,122 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     _input = new HexVoiceInput(this, this);
     _window = (WindowManager)getSystemService(WINDOW_SERVICE);
     _bubble = new BubbleView(this);
+    _touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
     int size = dp(56);
     _params = new WindowManager.LayoutParams(size, size,
         Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             : WindowManager.LayoutParams.TYPE_PHONE,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT);
     _params.gravity = Gravity.TOP | Gravity.START;
     SharedPreferences saved = getSharedPreferences(POS_PREFS, MODE_PRIVATE);
     int screenWidth = getResources().getDisplayMetrics().widthPixels;
-    _params.x = saved.getInt("x", Math.max(0, screenWidth - size - dp(12)));
+    _params.x = saved.getInt("x", Math.max(0, screenWidth - size - dp(24)));
     _params.y = saved.getInt("y", dp(260));
+    _bubble.setOnClickListener(v -> {
+      Log.i(TAG, "bubble clicked -> toggle");
+      toggle();
+    });
     _bubble.setOnTouchListener(this::onBubbleTouch);
-    try
+    Log.i(TAG, "bubble prepared at x=" + _params.x + " y=" + _params.y + " size=" + size);
+    // Only show the bubble while an editable field has input focus. When the accessibility
+    // service is not connected queryTextFieldFocus() returns true (always-visible fallback).
+    boolean focused = VoiceBubbleAccessibilityService.queryTextFieldFocus();
+    applyTextFieldFocus(focused);
+  }
+
+  private void runOnMain(Runnable action)
+  {
+    if (Looper.myLooper() == Looper.getMainLooper())
+      action.run();
+    else if (_mainHandler != null)
+      _mainHandler.post(action);
+  }
+
+  /** Called by VoiceBubbleAccessibilityService when editable input focus appears/disappears. */
+  public static void onTextFieldFocusChanged(final boolean focused)
+  {
+    final VoiceBubbleService service = _instance;
+    if (service == null)
+      return;
+    service.runOnMain(() -> service.applyTextFieldFocus(focused));
+  }
+
+  /** Re-evaluates focus (e.g. when the accessibility service is enabled/disabled). */
+  public static void refreshBubbleVisibility()
+  {
+    final VoiceBubbleService service = _instance;
+    if (service == null)
+      return;
+    service.runOnMain(() -> {
+      boolean focused = VoiceBubbleAccessibilityService.queryTextFieldFocus();
+      service.applyTextFieldFocus(focused);
+    });
+  }
+
+  private void applyTextFieldFocus(boolean focused)
+  {
+    _textFieldFocused = focused;
+    Log.i(TAG, "text field focused=" + focused + " state=" + _lastState);
+    if (isRecordingActive())
     {
-      _window.addView(_bubble, _params);
-      _added = true;
+      // Keep the bubble visible for the whole recording; re-evaluated on IDLE.
+      updateBubbleVisibility(true);
+      return;
     }
-    catch (RuntimeException e)
+    updateBubbleVisibility(focused);
+  }
+
+  private boolean isRecordingActive()
+  {
+    return _lastState != HexVoiceInput.State.IDLE
+        || (_input != null && _input.isActive());
+  }
+
+  private void updateBubbleVisibility(boolean visible)
+  {
+    if (_window == null || _bubble == null || _params == null)
+      return;
+    if (visible)
     {
-      Log.w(TAG, "Cannot add bubble", e);
-      stopSelf();
+      if (_added)
+        return;
+      try
+      {
+        _window.addView(_bubble, _params);
+        _added = true;
+        Log.i(TAG, "bubble shown at x=" + _params.x + " y=" + _params.y);
+      }
+      catch (RuntimeException e)
+      {
+        Log.w(TAG, "Cannot show bubble", e);
+        Toast.makeText(this, getString(R.string.toast_voice_input_failed,
+            e.getClass().getSimpleName()), Toast.LENGTH_LONG).show();
+      }
+    }
+    else
+    {
+      if (!_added)
+        return;
+      try
+      {
+        _window.removeView(_bubble);
+        _added = false;
+        Log.i(TAG, "bubble hidden (no focused text field)");
+      }
+      catch (RuntimeException e)
+      {
+        Log.w(TAG, "Cannot hide bubble", e);
+      }
     }
   }
 
   @Override
   public int onStartCommand(Intent intent, int flags, int startId)
   {
+    Log.i(TAG, "onStartCommand action=" + (intent == null ? null : intent.getAction())
+        + " startId=" + startId);
     if (intent != null && ACTION_STOP.equals(intent.getAction()))
     {
       stopSelf();
@@ -125,6 +257,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onDestroy()
   {
+    Log.i(TAG, "onDestroy");
+    if (_instance == this)
+      _instance = null;
     if (_input != null)
       _input.shutdown();
     if (_added && _window != null && _bubble != null)
@@ -133,8 +268,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       {
         _window.removeView(_bubble);
       }
-      catch (RuntimeException ignored)
+      catch (RuntimeException e)
       {
+        Log.w(TAG, "Cannot remove bubble", e);
       }
     }
     _added = false;
@@ -147,7 +283,13 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     return null;
   }
 
-  private void startForegroundQuietly()
+  private boolean hasMicPermission()
+  {
+    return ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+        == PackageManager.PERMISSION_GRANTED;
+  }
+
+  private void startForegroundQuietly(boolean withMicrophone)
   {
     NotificationManager nm = (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
     if (Build.VERSION.SDK_INT >= 26 && nm != null)
@@ -172,10 +314,15 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
         .setOngoing(true)
         .build();
     if (Build.VERSION.SDK_INT >= 29)
-      startForeground(NOTIFICATION_ID, notification,
-          ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+    {
+      int type = withMicrophone
+          ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0;
+      startForeground(NOTIFICATION_ID, notification, type);
+    }
     else
+    {
       startForeground(NOTIFICATION_ID, notification);
+    }
   }
 
   private boolean onBubbleTouch(View v, MotionEvent event)
@@ -188,11 +335,12 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
         _downParamsX = _params.x;
         _downParamsY = _params.y;
         _dragging = false;
+        Log.i(TAG, "touch down x=" + _downRawX + " y=" + _downRawY);
         return true;
       case MotionEvent.ACTION_MOVE:
         float dx = event.getRawX() - _downRawX;
         float dy = event.getRawY() - _downRawY;
-        if (!_dragging && Math.hypot(dx, dy) > dp(8))
+        if (!_dragging && Math.hypot(dx, dy) > _touchSlop)
           _dragging = true;
         if (_dragging)
         {
@@ -202,19 +350,27 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
           {
             _window.updateViewLayout(_bubble, _params);
           }
-          catch (RuntimeException ignored)
+          catch (RuntimeException e)
           {
+            Log.w(TAG, "Cannot move bubble", e);
           }
         }
         return true;
       case MotionEvent.ACTION_UP:
         if (_dragging)
+        {
+          Log.i(TAG, "touch up: drag -> save position x=" + _params.x + " y=" + _params.y);
           savePosition();
+        }
         else
-          toggle();
+        {
+          Log.i(TAG, "touch up: tap");
+          v.performClick();
+        }
         _dragging = false;
         return true;
       case MotionEvent.ACTION_CANCEL:
+        Log.i(TAG, "touch cancel");
         _dragging = false;
         return true;
       default:
@@ -230,19 +386,44 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
 
   private void toggle()
   {
+    if (_input == null)
+    {
+      Log.w(TAG, "toggle: voice input not initialized");
+      return;
+    }
     if (_input.isActive())
     {
+      Log.i(TAG, "toggle: stopping active session");
       _input.stop();
       return;
     }
+    if (!hasMicPermission())
+    {
+      Log.w(TAG, "toggle: RECORD_AUDIO permission missing");
+      Toast.makeText(this, R.string.toast_voice_permission_denied,
+          Toast.LENGTH_LONG).show();
+      return;
+    }
+    String language = languageSpec();
+    boolean streaming = streaming();
+    Log.i(TAG, "toggle: starting language=" + language + " streaming=" + streaming);
     try
     {
-      _input.start(languageSpec(), streaming());
+      _input.start(language, streaming);
+      Log.i(TAG, "toggle: start requested active=" + _input.isActive());
     }
     catch (SecurityException e)
     {
+      Log.w(TAG, "toggle: microphone permission denied", e);
       Toast.makeText(this, R.string.toast_voice_permission_denied,
-          Toast.LENGTH_SHORT).show();
+          Toast.LENGTH_LONG).show();
+    }
+    catch (RuntimeException | LinkageError e)
+    {
+      Log.e(TAG, "toggle: could not start voice input", e);
+      String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+      Toast.makeText(this, getString(R.string.toast_voice_input_failed, message),
+          Toast.LENGTH_LONG).show();
     }
   }
 
@@ -293,17 +474,36 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   }
 
   @Override
-  public void onVoiceStateChanged(HexVoiceInput.State state)
+  public void onVoiceStateChanged(final HexVoiceInput.State state)
   {
+    _lastState = state;
+    Log.i(TAG, "state=" + state);
     if (_bubble != null)
-      _bubble.set_state(state);
+    {
+      if (Looper.myLooper() == Looper.getMainLooper())
+        _bubble.set_state(state);
+      else
+        _bubble.post(() -> _bubble.set_state(state));
+    }
+    if (state == HexVoiceInput.State.IDLE)
+    {
+      // Session ended: re-evaluate input focus and hide the bubble if no text field is focused.
+      _textFieldFocused = VoiceBubbleAccessibilityService.queryTextFieldFocus();
+      applyTextFieldFocus(_textFieldFocused);
+    }
+    else if (!_added)
+    {
+      // Keep the bubble visible while connecting/listening/finishing.
+      updateBubbleVisibility(true);
+    }
   }
 
   @Override
   public void onVoiceFailure(String message)
   {
+    Log.w(TAG, "voice failure: " + message);
     Toast.makeText(this, getString(R.string.toast_voice_input_failed, message),
-        Toast.LENGTH_SHORT).show();
+        Toast.LENGTH_LONG).show();
   }
 
   @Override
@@ -311,6 +511,12 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   {
     if (_bubble != null)
       _bubble.set_level(rms);
+    long now = SystemClock.uptimeMillis();
+    if (now - _lastLevelLogMs >= 1000L)
+    {
+      _lastLevelLogMs = now;
+      Log.i(TAG, "level rms=" + rms + " state=" + _lastState);
+    }
   }
 
   @Override
@@ -326,6 +532,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onVoiceLimitWarning(int secondsRemaining)
   {
+    Log.i(TAG, "limit warning: " + secondsRemaining + "s left");
     Toast.makeText(this, getString(R.string.toast_voice_limit_warning, secondsRemaining),
         Toast.LENGTH_SHORT).show();
   }
@@ -333,8 +540,22 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onVoiceText(String text)
   {
-    if (VoiceBubbleAccessibilityService.insertText(text))
+    Log.i(TAG, "onVoiceText len=" + (text == null ? -1 : text.length()));
+    if (text == null || text.isEmpty())
       return;
+    if (VoiceBubbleAccessibilityService.insertText(text))
+    {
+      Log.i(TAG, "insert: accessibility service succeeded");
+      return;
+    }
+    Log.w(TAG, "insert: accessibility failed connected="
+        + VoiceBubbleAccessibilityService.isConnected());
+    if (Keyboard2.commitTextToActiveField(text))
+    {
+      Log.i(TAG, "insert: keyboard InputConnection succeeded");
+      return;
+    }
+    Log.w(TAG, "insert: keyboard InputConnection unavailable/failed");
     Toast.makeText(this, VoiceBubbleAccessibilityService.isConnected()
         ? R.string.toast_voice_bubble_insert_failed
         : R.string.toast_voice_bubble_accessibility_needed, Toast.LENGTH_LONG).show();
