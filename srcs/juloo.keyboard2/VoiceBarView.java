@@ -7,6 +7,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -20,6 +21,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -48,7 +50,7 @@ public final class VoiceBarView extends LinearLayout
   private final DotScopeView _scope;
   private final TextView _lang;
   private final TextView _cancel;
-  private final TextView _mark;
+  private final ImageView _mark;
   private final TextView _check;
   private final ProgressBar _spinner;
   private final FrameLayout _key;
@@ -167,16 +169,12 @@ public final class VoiceBarView extends LinearLayout
       }
     });
 
-    _mark = new TextView(context);
-    _mark.setText("\uE015");
-    _mark.setTypeface(Theme.getKeyFont(context));
-    _mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-    _mark.setTextColor(ink);
-    _mark.setGravity(Gravity.CENTER);
-    _mark.setIncludeFontPadding(false);
+    _mark = new ImageView(context);
+    _mark.setImageResource(R.drawable.ic_voice_mic);
+    _mark.setColorFilter(ink, PorterDuff.Mode.SRC_IN);
     _mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-    _key.addView(_mark, new FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+    int markSize = dp(density, 24);
+    _key.addView(_mark, new FrameLayout.LayoutParams(markSize, markSize, Gravity.CENTER));
 
     _check = new TextView(context);
     _check.setText("\u2713");
