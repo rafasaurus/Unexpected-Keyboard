@@ -5,7 +5,7 @@ final class TinyAsrNative
 {
   static
   {
-    System.loadLibrary("tinyasrjni");
+    TinyAsrLoader.load();
   }
 
   private TinyAsrNative() {}
