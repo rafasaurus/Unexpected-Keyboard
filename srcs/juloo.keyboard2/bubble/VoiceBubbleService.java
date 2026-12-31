@@ -1,5 +1,6 @@
 package juloo.keyboard2.bubble;
 
+import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -15,7 +16,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.SystemClock;
+import android.preference.PreferenceManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
@@ -24,6 +25,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.inputmethod.InputConnection;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Toast;
 import androidx.core.content.ContextCompat;
 import java.util.HashSet;
@@ -61,7 +63,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   private boolean _foreground;
   private boolean _textFieldFocused = true;
   private HexVoiceInput.State _lastState = HexVoiceInput.State.IDLE;
-  private long _lastLevelLogMs;
+  private volatile boolean _destroyed;
+  private ValueAnimator _snap;
+  private String _targetPackage;
 
   public static void start(Context context)
   {
@@ -187,8 +191,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
 
   private void applyTextFieldFocus(boolean focused)
   {
+    if (_destroyed)
+      return;
     _textFieldFocused = focused;
-    Log.i(TAG, "text field focused=" + focused + " state=" + _lastState);
     boolean recording = isRecordingActive();
     // Visible and active only while a text field is focused (or a recording is running).
     boolean show = focused || recording;
@@ -200,7 +205,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       service stays idle without a notification. */
   private void setActive(boolean active)
   {
-    if (active == _foreground)
+    if (_destroyed || active == _foreground)
       return;
     if (active)
     {
@@ -208,7 +213,6 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       {
         startForegroundQuietly(true);
         _foreground = true;
-        Log.i(TAG, "bubble active");
       }
       catch (RuntimeException e)
       {
@@ -234,7 +238,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
 
   private void updateBubbleVisibility(boolean visible)
   {
-    if (_window == null || _bubble == null || _params == null)
+    if (_destroyed || _window == null || _bubble == null || _params == null)
       return;
     if (visible)
     {
@@ -245,24 +249,21 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       {
         _window.addView(_bubble, _params);
         _added = true;
-        Log.i(TAG, "bubble shown at x=" + _params.x + " y=" + _params.y);
       }
       catch (RuntimeException e)
       {
         Log.w(TAG, "Cannot show bubble", e);
-        Toast.makeText(this, getString(R.string.toast_voice_input_failed,
-            e.getClass().getSimpleName()), Toast.LENGTH_LONG).show();
       }
     }
     else
     {
+      cancelSnap();
       if (!_added)
         return;
       try
       {
         _window.removeView(_bubble);
         _added = false;
-        Log.i(TAG, "bubble hidden (no focused text field)");
       }
       catch (RuntimeException e)
       {
@@ -274,10 +275,17 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public int onStartCommand(Intent intent, int flags, int startId)
   {
-    Log.i(TAG, "onStartCommand action=" + (intent == null ? null : intent.getAction())
-        + " startId=" + startId);
     if (intent != null && ACTION_STOP.equals(intent.getAction()))
     {
+      // Stopping from the notification also unchecks the setting.
+      try
+      {
+        PreferenceManager.getDefaultSharedPreferences(this).edit()
+            .putBoolean("voice_bubble", false).apply();
+      }
+      catch (RuntimeException ignored)
+      {
+      }
       stopSelf();
       return START_NOT_STICKY;
     }
@@ -287,11 +295,15 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onDestroy()
   {
-    Log.i(TAG, "onDestroy");
+    _destroyed = true;
+    cancelSnap();
     if (_instance == this)
       _instance = null;
     if (_input != null)
+    {
       _input.shutdown();
+      _input = null;
+    }
     if (_added && _window != null && _bubble != null)
     {
       try
@@ -304,6 +316,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       }
     }
     _added = false;
+    _window = null;
+    _bubble = null;
+    _params = null;
     super.onDestroy();
   }
 
@@ -361,12 +376,12 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     switch (event.getActionMasked())
     {
       case MotionEvent.ACTION_DOWN:
+        cancelSnap();
         _downRawX = event.getRawX();
         _downRawY = event.getRawY();
         _downParamsX = _params.x;
         _downParamsY = _params.y;
         _dragging = false;
-        Log.i(TAG, "touch down x=" + _downRawX + " y=" + _downRawY);
         return true;
       case MotionEvent.ACTION_MOVE:
         float dx = event.getRawX() - _downRawX;
@@ -389,21 +404,25 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
         return true;
       case MotionEvent.ACTION_UP:
         if (_dragging)
-        {
           snapToEdge();
-          Log.i(TAG, "touch up: drag -> snap x=" + _params.x + " y=" + _params.y);
-          savePosition();
-        }
         else
-        {
-          Log.i(TAG, "touch up: tap");
           v.performClick();
-        }
         _dragging = false;
         return true;
       case MotionEvent.ACTION_CANCEL:
-        Log.i(TAG, "touch cancel");
         _dragging = false;
+        clampToScreen();
+        if (_added && _window != null)
+        {
+          try
+          {
+            _window.updateViewLayout(_bubble, _params);
+          }
+          catch (RuntimeException ignored)
+          {
+          }
+        }
+        savePosition();
         return true;
       default:
         return false;
@@ -425,22 +444,63 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     _params.y = Math.max(0, Math.min(_params.y, Math.max(0, h - size)));
   }
 
-  /** Sticks the bubble to the nearest vertical screen edge (left or right wall). */
+  private void cancelSnap()
+  {
+    if (_snap != null)
+    {
+      _snap.cancel();
+      _snap = null;
+    }
+  }
+
+  /** Animates the bubble to the nearest vertical screen edge (left or right wall). */
   private void snapToEdge()
   {
+    if (_window == null || _bubble == null || _params == null)
+      return;
     int w = getResources().getDisplayMetrics().widthPixels;
     int size = _params.width;
     int centerX = _params.x + size / 2;
-    _params.x = centerX < w / 2 ? 0 : Math.max(0, w - size);
+    int targetX = centerX < w / 2 ? 0 : Math.max(0, w - size);
     clampToScreen();
-    try
+    int startX = _params.x;
+    cancelSnap();
+    if (startX == targetX)
     {
-      _window.updateViewLayout(_bubble, _params);
+      savePosition();
+      return;
     }
-    catch (RuntimeException e)
+    ValueAnimator animator = ValueAnimator.ofInt(startX, targetX);
+    animator.setDuration(220L);
+    animator.setInterpolator(new DecelerateInterpolator());
+    animator.addUpdateListener(a -> {
+      if (_params == null || _window == null || _bubble == null || _destroyed || !_added)
+        return;
+      _params.x = (Integer)a.getAnimatedValue();
+      try
+      {
+        _window.updateViewLayout(_bubble, _params);
+      }
+      catch (RuntimeException ignored)
+      {
+      }
+    });
+    animator.addListener(new android.animation.AnimatorListenerAdapter()
     {
-      Log.w(TAG, "Cannot snap bubble", e);
-    }
+      @Override
+      public void onAnimationEnd(android.animation.Animator animation)
+      {
+        if (_snap == animation)
+          _snap = null;
+        if (_params != null)
+        {
+          _params.x = targetX;
+          savePosition();
+        }
+      }
+    });
+    _snap = animator;
+    animator.start();
   }
 
   private void toggle()
@@ -463,13 +523,27 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
           Toast.LENGTH_LONG).show();
       return;
     }
+    if (!_foreground)
+    {
+      try
+      {
+        startForegroundQuietly(true);
+        _foreground = true;
+      }
+      catch (RuntimeException e)
+      {
+        Log.w(TAG, "toggle: cannot enter foreground", e);
+        Toast.makeText(this, getString(R.string.toast_voice_input_failed,
+            e.getClass().getSimpleName()), Toast.LENGTH_LONG).show();
+        return;
+      }
+    }
+    _targetPackage = VoiceBubbleAccessibilityService.focusedPackage();
     String language = languageSpec();
     boolean streaming = streaming();
-    Log.i(TAG, "toggle: starting language=" + language + " streaming=" + streaming);
     try
     {
       _input.start(language, streaming);
-      Log.i(TAG, "toggle: start requested active=" + _input.isActive());
     }
     catch (SecurityException e)
     {
@@ -535,8 +609,9 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onVoiceStateChanged(final HexVoiceInput.State state)
   {
+    if (_destroyed)
+      return;
     _lastState = state;
-    Log.i(TAG, "state=" + state);
     if (_bubble != null)
     {
       if (Looper.myLooper() == Looper.getMainLooper())
@@ -546,6 +621,7 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
     }
     if (state == HexVoiceInput.State.IDLE)
     {
+      _targetPackage = null;
       // Session ended: re-evaluate input focus and hide the bubble if no text field is focused.
       _textFieldFocused = VoiceBubbleAccessibilityService.queryTextFieldFocus();
       applyTextFieldFocus(_textFieldFocused);
@@ -562,7 +638,8 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onVoiceFailure(String message)
   {
-    Log.w(TAG, "voice failure: " + message);
+    if (_destroyed)
+      return;
     Toast.makeText(this, getString(R.string.toast_voice_input_failed, message),
         Toast.LENGTH_LONG).show();
   }
@@ -570,14 +647,8 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onVoiceLevel(float rms)
   {
-    if (_bubble != null)
+    if (!_destroyed && _bubble != null)
       _bubble.set_level(rms);
-    long now = SystemClock.uptimeMillis();
-    if (now - _lastLevelLogMs >= 1000L)
-    {
-      _lastLevelLogMs = now;
-      Log.i(TAG, "level rms=" + rms + " state=" + _lastState);
-    }
   }
 
   @Override
@@ -593,7 +664,8 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onVoiceLimitWarning(int secondsRemaining)
   {
-    Log.i(TAG, "limit warning: " + secondsRemaining + "s left");
+    if (_destroyed)
+      return;
     Toast.makeText(this, getString(R.string.toast_voice_limit_warning, secondsRemaining),
         Toast.LENGTH_SHORT).show();
   }
@@ -601,22 +673,20 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
   @Override
   public void onVoiceText(String text)
   {
-    Log.i(TAG, "onVoiceText len=" + (text == null ? -1 : text.length()));
-    if (text == null || text.isEmpty())
+    if (_destroyed || text == null || text.isEmpty())
+      return;
+    // The field/app that was focused when dictation started must still be focused at the end.
+    String expected = _targetPackage;
+    if (expected != null && VoiceBubbleAccessibilityService.isConnected()
+        && !expected.equals(VoiceBubbleAccessibilityService.focusedPackage()))
+    {
+      Toast.makeText(this, R.string.toast_voice_bubble_insert_failed, Toast.LENGTH_LONG).show();
+      return;
+    }
+    if (Keyboard2.commitTextToActiveField(text))
       return;
     if (VoiceBubbleAccessibilityService.insertText(text))
-    {
-      Log.i(TAG, "insert: accessibility service succeeded");
       return;
-    }
-    Log.w(TAG, "insert: accessibility failed connected="
-        + VoiceBubbleAccessibilityService.isConnected());
-    if (Keyboard2.commitTextToActiveField(text))
-    {
-      Log.i(TAG, "insert: keyboard InputConnection succeeded");
-      return;
-    }
-    Log.w(TAG, "insert: keyboard InputConnection unavailable/failed");
     Toast.makeText(this, VoiceBubbleAccessibilityService.isConnected()
         ? R.string.toast_voice_bubble_insert_failed
         : R.string.toast_voice_bubble_accessibility_needed, Toast.LENGTH_LONG).show();
