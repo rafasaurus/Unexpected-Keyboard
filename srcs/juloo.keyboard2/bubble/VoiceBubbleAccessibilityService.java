@@ -9,15 +9,28 @@ import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.util.List;
 
 /** Tracks whether a text field has input focus (so the bubble is only shown when useful) and
     inserts the bubble's transcript into the focused text field of any app. */
 public final class VoiceBubbleAccessibilityService extends AccessibilityService
 {
   private static final long FOCUS_DEBOUNCE_MS = 80L;
+  /** Poll interval used only while a text field is considered active, to catch focus losses that
+      do not fire an accessibility event. */
+  private static final long POLL_MS = 1000L;
   private static volatile VoiceBubbleAccessibilityService _instance;
   private final Handler _handler = new Handler(Looper.getMainLooper());
   private final Runnable _evaluateTask = new Runnable()
+  {
+    @Override
+    public void run()
+    {
+      evaluateAndNotify();
+    }
+  };
+  private final Runnable _pollTask = new Runnable()
   {
     @Override
     public void run()
@@ -49,7 +62,8 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
     int type = event.getEventType();
     if (type == AccessibilityEvent.TYPE_VIEW_FOCUSED
         || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED)
     {
       _handler.removeCallbacks(_evaluateTask);
       _handler.postDelayed(_evaluateTask, FOCUS_DEBOUNCE_MS);
@@ -78,6 +92,7 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
   public boolean onUnbind(Intent intent)
   {
     _handler.removeCallbacks(_evaluateTask);
+    _handler.removeCallbacks(_pollTask);
     if (_instance == this)
       _instance = null;
     VoiceBubbleService.refreshBubbleVisibility();
@@ -88,6 +103,7 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
   public void onDestroy()
   {
     _handler.removeCallbacks(_evaluateTask);
+    _handler.removeCallbacks(_pollTask);
     boolean cleared = false;
     if (_instance == this)
     {
@@ -99,14 +115,43 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
     super.onDestroy();
   }
 
-  /** Recomputes the active-window input focus and returns whether a settable field is focused.
-      Returns true (always-show fallback) when the accessibility service is not connected. */
+  /** Recomputes whether an editable text field is focused and the input method is showing. */
   static boolean queryTextFieldFocus()
   {
     VoiceBubbleAccessibilityService service = _instance;
     if (service == null)
-      return true;
-    return service.focusedInput() != null;
+      return false;
+    return service.editingActive();
+  }
+
+  /** Whether a text field is actively being edited: editable input focus plus a visible input
+      method window. A field can keep input focus after the keyboard is closed, so both are
+      required. */
+  private boolean editingActive()
+  {
+    if (focusedInput() == null)
+      return false;
+    Boolean ime = imeVisible();
+    return ime == null || ime.booleanValue();
+  }
+
+  /** Whether the input method window is visible; null when the window list is unavailable. */
+  private Boolean imeVisible()
+  {
+    try
+    {
+      List<AccessibilityWindowInfo> windows = getWindows();
+      if (windows == null || windows.isEmpty())
+        return null;
+      for (AccessibilityWindowInfo window : windows)
+        if (window != null && window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD)
+          return Boolean.TRUE;
+      return Boolean.FALSE;
+    }
+    catch (RuntimeException e)
+    {
+      return null;
+    }
   }
 
   /** Snapshot of the currently focused editable node (used to verify it is still the same field
@@ -291,7 +336,10 @@ public final class VoiceBubbleAccessibilityService extends AccessibilityService
 
   private void evaluateAndNotify()
   {
-    boolean focused = focusedInput() != null;
+    boolean focused = editingActive();
+    _handler.removeCallbacks(_pollTask);
+    if (focused && bubbleEnabled())
+      _handler.postDelayed(_pollTask, POLL_MS);
     if (_published && focused == _lastPublished)
       return;
     _published = true;
