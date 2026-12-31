@@ -42,7 +42,7 @@ public final class TinyAsrEngine
   private static final String OHANASR_ASSET = "ohanasr-v1-mini.tzf";
   private static final long OHANASR_SIZE = 43313753L;
   private static final String HY_MODEL_PREF = "voice_hy_model";
-  private static final String HY_MODEL_DEFAULT = "ohanasr";
+  private static final String HY_MODEL_DEFAULT = "tinyasr";
   /** Audio (2 s) buffered before tinylid picks the language of a multi-language stream. */
   private static final int DETECT_SAMPLES = 32000;
   /** Samples per push when replaying buffered audio into a new stream. */
@@ -84,17 +84,22 @@ public final class TinyAsrEngine
     return model_asset(language, null);
   }
 
-  /** The model for [language] with the chosen Armenian model preference ("ohanasr" or "tinyasr"). */
+  /** The model for [language] with the chosen Armenian model preference ("ohanasr" or "tinyasr").
+      With OhanASR selected its own en and ru blocks are used too, so switching between hy, en
+      and ru stays inside one loaded model. */
   static String model_asset(String language, String hy_model)
   {
     if (language == null)
       return null;
+    boolean ohanasr = "ohanasr".equals(hy_model);
     switch (language)
     {
-      case "en": case "ru": case "uk":
+      case "en": case "ru":
+        return ohanasr ? OHANASR_ASSET : EN_RU_UK_ASSET;
+      case "uk":
         return EN_RU_UK_ASSET;
       case "hy":
-        return "ohanasr".equals(hy_model) ? OHANASR_ASSET : KA_HY_ASSET;
+        return ohanasr ? OHANASR_ASSET : KA_HY_ASSET;
       case "ka":
         return KA_HY_ASSET;
       default:
@@ -116,10 +121,8 @@ public final class TinyAsrEngine
 
   private String selected_asset(String language)
   {
-    String hy_model = null;
-    if ("hy".equals(language))
-      hy_model = juloo.keyboard2.DirectBootAwarePreferences.get_shared_preferences(_context)
-          .getString(HY_MODEL_PREF, HY_MODEL_DEFAULT);
+    String hy_model = juloo.keyboard2.DirectBootAwarePreferences.get_shared_preferences(_context)
+        .getString(HY_MODEL_PREF, HY_MODEL_DEFAULT);
     return model_asset(language, hy_model);
   }
 

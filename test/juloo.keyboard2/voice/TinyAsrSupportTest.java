@@ -28,7 +28,10 @@ public class TinyAsrSupportTest
   {
     assertEquals("ohanasr-v1-mini.tzf", TinyAsrEngine.model_asset("hy", "ohanasr"));
     assertEquals("ka-hy.tzf", TinyAsrEngine.model_asset("hy", "tinyasr"));
-    assertEquals("en-ru-uk.tzf", TinyAsrEngine.model_asset("en", "ohanasr"));
+    assertEquals("ohanasr-v1-mini.tzf", TinyAsrEngine.model_asset("en", "ohanasr"));
+    assertEquals("ohanasr-v1-mini.tzf", TinyAsrEngine.model_asset("ru", "ohanasr"));
+    assertEquals("en-ru-uk.tzf", TinyAsrEngine.model_asset("en", "tinyasr"));
+    assertEquals("en-ru-uk.tzf", TinyAsrEngine.model_asset("uk", "ohanasr"));
     assertEquals("ka-hy.tzf", TinyAsrEngine.model_asset("ka", "ohanasr"));
   }
 
