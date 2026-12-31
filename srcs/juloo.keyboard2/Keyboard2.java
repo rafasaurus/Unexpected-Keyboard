@@ -415,38 +415,19 @@ public class Keyboard2 extends InputMethodService
       == PackageManager.PERMISSION_GRANTED;
   }
 
-  /** The dictation language: in layout mode the layout's language is primary ("!") and the
-      chosen languages may be switched to while speaking; in automatic mode the chosen languages
-      are detected among (a comma-separated list, or a single code when only one is chosen). */
+  /** The dictation language spec, driven by the chosen "Languages I speak": in layout mode the
+      layout's language is primary ("!") when it is one of the chosen languages; otherwise (and in
+      automatic mode) the chosen languages are detected among and switched between while
+      speaking. No language outside the chosen list is forced. */
   private String voice_language()
   {
-    if ("layout".equals(_config.voice_language_mode))
-    {
-      String lang = VoiceLanguage.resolve(true, _config.get_current_layout(),
-          _config.layouts, _localeTextLayout);
-      if (lang != null && !"auto".equals(lang))
-      {
-        StringBuilder spec = new StringBuilder("!");
-        spec.append(lang);
-        for (String code : juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES)
-        {
-          if (code.equals(lang) || !_config.voice_languages.contains(code))
-            continue;
-          spec.append(',').append(code);
-        }
-        return spec.toString();
-      }
-    }
-    StringBuilder spec = new StringBuilder();
-    for (String code : juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES)
-    {
-      if (!_config.voice_languages.contains(code))
-        continue;
-      if (spec.length() > 0)
-        spec.append(',');
-      spec.append(code);
-    }
-    return spec.length() == 0 ? juloo.keyboard2.voice.TinyAsrEngine.ALL_LANGUAGES_SPEC : spec.toString();
+    boolean layout = "layout".equals(_config.voice_language_mode);
+    String lang = layout
+        ? VoiceLanguage.resolve(true, _config.get_current_layout(),
+            _config.layouts, _localeTextLayout)
+        : "auto";
+    return VoiceLanguage.spec_for(layout, lang, _config.voice_languages,
+        juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES);
   }
 
   private void toggle_voice_input()

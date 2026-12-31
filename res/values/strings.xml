@@ -157,13 +157,13 @@
     <string name="pref_voice_language_mode_e_auto" tools:ignore="MissingTranslation">Automatic (my languages)</string>
     <string name="pref_voice_language_mode_e_layout" tools:ignore="MissingTranslation">Follow keyboard layout</string>
     <string name="pref_voice_languages_title" tools:ignore="MissingTranslation">Languages I speak</string>
-    <string name="pref_voice_languages_summary" tools:ignore="MissingTranslation">Automatic mode detects among these; layout mode can switch to them while speaking</string>
+    <string name="pref_voice_languages_summary" tools:ignore="MissingTranslation">Languages used for voice input; several are detected and switched between while speaking</string>
     <string name="pref_voice_language_e_en" tools:ignore="MissingTranslation">English</string>
     <string name="pref_voice_language_e_ru" tools:ignore="MissingTranslation">Русский</string>
     <string name="pref_voice_language_e_uk" tools:ignore="MissingTranslation">Українська</string>
     <string name="pref_voice_language_e_hy" tools:ignore="MissingTranslation">Հայերեն</string>
     <string name="pref_voice_language_e_ka" tools:ignore="MissingTranslation">ქართული</string>
-    <string name="pref_voice_hy_model_title" tools:ignore="MissingTranslation">Armenian speech model (OhanASR also changes English and Russian)</string>
+    <string name="pref_voice_hy_model_title" tools:ignore="MissingTranslation">Speech model (OhanASR-v1-mini: hy/en/ru; TinyASR: ka-hy)</string>
     <string name="pref_voice_hy_model_e_ohanasr" tools:ignore="MissingTranslation">OhanASR-v1-mini (hy/en/ru)</string>
     <string name="pref_voice_hy_model_e_tinyasr" tools:ignore="MissingTranslation">TinyASR (ka-hy, default)</string>
     <string name="pref_voice_streaming_title" tools:ignore="MissingTranslation">Stream words while talking</string>

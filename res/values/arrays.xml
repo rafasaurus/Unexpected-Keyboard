@@ -73,7 +73,9 @@
   <string-array name="pref_voice_languages_default">
     <item>en</item>
     <item>ru</item>
+    <item>uk</item>
     <item>hy</item>
+    <item>ka</item>
   </string-array>
   <string-array name="pref_voice_hy_model_entries">
     <item>@string/pref_voice_hy_model_e_ohanasr</item>

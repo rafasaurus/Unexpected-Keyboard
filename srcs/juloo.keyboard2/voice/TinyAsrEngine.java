@@ -335,7 +335,7 @@ public final class TinyAsrEngine
     {
       String[] candidates = candidates_of(language_spec);
       boolean primary = primary_mode(language_spec) && candidates.length > 1;
-      Stream stream = new Stream(candidates, primary);
+      Stream stream = new Stream(candidates);
       if (primary)
       {
         if (!open_stream_locked(stream, candidates[0]))
@@ -382,44 +382,31 @@ public final class TinyAsrEngine
       if (count > pcm.length)
         count = pcm.length;
       String[] candidates = candidates_of(language_spec);
-      if (primary_mode(language_spec) && candidates.length > 1)
-        return decode_primary_locked(pcm, count, candidates, job);
-      String language;
-      if (candidates.length == 1)
-      {
-        language = candidates[0];
-      }
-      else
-      {
-        if (!ensure_lid_locked())
-          return null;
-        String raw = TinyAsrNative.lidDetect(_lid_handle, pcm, count, join(candidates));
-        language = lid_language(raw);
-        if (language == null || !contains(candidates, language))
-        {
-          Log.w(TAG, "Language detection failed for " + language_spec);
-          return null;
-        }
-        Log.i(TAG, "Detected language=" + language);
-      }
-      return decode_one_locked(pcm, count, language, job);
+      if (candidates.length > 1)
+        return decode_segmented_locked(pcm, count, candidates,
+            primary_mode(language_spec), job);
+      return decode_one_locked(pcm, count, candidates[0], job);
     }
   }
 
-  /** Primary-mode batch decode: split at pauses, keep the layout language initially and only switch a
-      segment's language when tinylid is confident about another candidate. */
-  private String decode_primary_locked(short[] pcm, int count, String[] candidates, long job)
+  /** Batch decode for any multi-language spec: split at pauses. A primary ("!") spec starts in
+      its first language; an automatic one takes the first segment's tinylid language (or the
+      first candidate when detection fails). Later segments switch only when tinylid is
+      confident about another candidate. */
+  private String decode_segmented_locked(short[] pcm, int count, String[] candidates,
+      boolean primary, long job)
   {
     int[][] segments = speech_segments(pcm, count);
-    if (segments.length == 0)
-    {
-      Log.i(TAG, "No speech segments; falling back to " + candidates[0]);
-      return decode_one_locked(pcm, count, candidates[0], job);
-    }
     boolean lid_ready = ensure_lid_locked();
     if (!lid_ready)
-      Log.w(TAG, "Language detector unavailable; keeping " + candidates[0]);
-    String current = candidates[0];
+      Log.w(TAG, "Language detector unavailable");
+    String current = primary ? candidates[0] : null;
+    if (segments.length == 0)
+    {
+      String fallback = current != null ? current : candidates[0];
+      Log.i(TAG, "No speech segments; falling back to " + fallback);
+      return decode_one_locked(pcm, count, fallback, job);
+    }
     StringBuilder out = new StringBuilder();
     for (int i = 0; i < segments.length; i++)
     {
@@ -432,10 +419,23 @@ public final class TinyAsrEngine
       {
         String raw = TinyAsrNative.lidDetect(_lid_handle, segment, segment_count,
             join(candidates));
-        String chosen = segment_language(current, candidates, raw);
-        if (!chosen.equals(current))
-          Log.i(TAG, "Segment language=" + chosen);
-        current = chosen;
+        if (current == null)
+        {
+          String detected = candidate_language(candidates, lid_language(raw));
+          current = detected != null ? detected : candidates[0];
+          Log.i(TAG, "First segment language=" + current);
+        }
+        else
+        {
+          String chosen = segment_language(current, candidates, raw);
+          if (!chosen.equals(current))
+            Log.i(TAG, "Segment language=" + chosen);
+          current = chosen;
+        }
+      }
+      else if (current == null)
+      {
+        current = candidates[0];
       }
       String text = decode_one_locked(segment, segment_count, current, job);
       if (text == null)
@@ -689,13 +689,14 @@ public final class TinyAsrEngine
 
   /** A live streaming recognition: partial words are reported as they come, committed words when
       tinyasr freezes them, and the full text after [finish]. Only one thread calls it at a time.
-      In primary mode the session opens in the first candidate at once; after a pause, tinylid
-      checks the next speech and the session switches to another candidate language when it
-      confidently hears one. */
+      With several candidates the session opens in the first one at once (a primary "!" spec) or
+      after tinylid picks the first language (automatic); after a pause, tinylid checks the next
+      speech and the session switches to another candidate language when it confidently hears
+      one — this works for any multi-language spec, not just a primary one. */
   public final class Stream
   {
     private final String[] _candidates;
-    private final boolean _primary_switch;
+    private final boolean _switch_enabled;
     private short[] _buffer;
     private int _buffered;
     private long _session;
@@ -720,10 +721,10 @@ public final class TinyAsrEngine
     private int _auto_last_detect_voiced;
     private int _auto_leading_silence;
 
-    Stream(String[] candidates, boolean primary_switch)
+    Stream(String[] candidates)
     {
       _candidates = candidates;
-      _primary_switch = primary_switch;
+      _switch_enabled = candidates.length > 1;
     }
 
     /** Pushes a chunk of 16 kHz mono audio; returns the display text when it changed, else null. */
@@ -736,7 +737,7 @@ public final class TinyAsrEngine
         if (_done || _failed)
           return null;
         boolean voiced = false;
-        if (_primary_switch || _session == 0)
+        if (_switch_enabled || _session == 0)
           voiced = classify_voiced_locked(pcm, offset, count);
         if (_hold)
         {
@@ -758,13 +759,15 @@ public final class TinyAsrEngine
           _auto_last_detect_voiced = _auto_voiced_samples;
           if (!open_from_buffer_locked())
             return null;
+          if (_switch_enabled)
+            track_pause_locked(voiced, count);
           schedule_release_locked();
           return update_display();
         }
         byte[] bytes = TinyAsrNative.sessionPush(_session, pcm, offset, count);
         schedule_release_locked();
         String result = apply_events(bytes);
-        if (_primary_switch)
+        if (_switch_enabled)
           track_pause_locked(voiced, count);
         return result;
       }

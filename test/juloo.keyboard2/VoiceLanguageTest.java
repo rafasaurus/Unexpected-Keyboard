@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import org.junit.Test;
 
 public class VoiceLanguageTest
@@ -51,5 +52,25 @@ public class VoiceLanguageTest
         Arrays.asList(layout("en"), layout("ru")), layout("ru")));
     assertEquals("en", VoiceLanguage.resolve(true, -1,
         Arrays.asList(layout("en"), layout("ru")), layout("ru")));
+  }
+
+  private static final String[] SUPPORTED = { "en", "ru", "uk", "hy", "ka" };
+
+  @Test
+  public void specForChosenLanguagesAndLayoutOnlyWhenChosen()
+  {
+    assertEquals("!hy,en,ru", VoiceLanguage.spec_for(true, "hy",
+        new HashSet<String>(Arrays.asList("en", "ru", "hy")), SUPPORTED));
+    assertEquals("en,ru", VoiceLanguage.spec_for(true, "hy",
+        new HashSet<String>(Arrays.asList("en", "ru")), SUPPORTED));
+    assertEquals("en,ru,hy", VoiceLanguage.spec_for(false, "hy",
+        new HashSet<String>(Arrays.asList("en", "ru", "hy")), SUPPORTED));
+    assertEquals("!hy,en,ru,uk,ka", VoiceLanguage.spec_for(true, "hy",
+        Collections.<String>emptySet(), SUPPORTED));
+    assertEquals("en,ru,uk,hy,ka", VoiceLanguage.spec_for(false, null, null, SUPPORTED));
+    assertEquals("en,ru,uk,hy,ka", VoiceLanguage.spec_for(false, null,
+        new HashSet<String>(Arrays.asList("de")), SUPPORTED));
+    assertEquals("ru", VoiceLanguage.spec_for(false, null,
+        new HashSet<String>(Arrays.asList("ru")), SUPPORTED));
   }
 }
