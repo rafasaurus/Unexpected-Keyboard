@@ -208,7 +208,7 @@ public final class Config
     clipboard_history_duration = Integer.parseInt(_prefs.getString("clipboard_history_duration", "5"));
     space_bar_auto_complete = _prefs.getBoolean("space_bar_auto_complete", false);
     voice_bar = _prefs.getBoolean("voice_bar", true);
-    voice_streaming = _prefs.getBoolean("voice_streaming", true);
+    voice_streaming = _prefs.getBoolean("voice_streaming", false);
     voice_language_mode = _prefs.getString("voice_language_mode", "auto");
     Set<String> voice_langs = _prefs.getStringSet("voice_languages", null);
     if (voice_langs == null)
