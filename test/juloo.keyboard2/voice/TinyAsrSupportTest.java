@@ -197,6 +197,50 @@ public class TinyAsrSupportTest
   }
 
   @Test
+  public void armv82SelectionRequiresTunedFeatures()
+  {
+    String pixel = "processor\t: 0\n"
+        + "BogoMIPS\t: 49.15\n"
+        + "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp "
+        + "asimdhp cpuid asimdrdm lrcpc dcpop asimddp ssbs\n"
+        + "CPU implementer\t: 0x41\n";
+    assertTrue(TinyAsrLoader.supports_armv82(pixel));
+    assertEquals("tinyasrjni_v82", TinyAsrLoader.library_for(pixel));
+
+    String armv8 = "processor\t: 0\n"
+        + "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32\n";
+    assertFalse(TinyAsrLoader.supports_armv82(armv8));
+    assertEquals("tinyasrjni", TinyAsrLoader.library_for(armv8));
+
+    assertFalse(TinyAsrLoader.supports_armv82(null));
+    assertFalse(TinyAsrLoader.supports_armv82(""));
+    assertFalse(TinyAsrLoader.supports_armv82("processor\t: 0\nCPU implementer\t: 0x41\n"));
+  }
+
+  @Test
+  public void armv82SelectionNeedsEveryFeatureAndCore()
+  {
+    String[] required = { "asimddp", "fphp", "asimdhp", "atomics", "lrcpc" };
+    for (String missing : required)
+    {
+      StringBuilder features = new StringBuilder("fp asimd");
+      for (String feature : required)
+        if (!feature.equals(missing))
+          features.append(' ').append(feature);
+      String cpuinfo = "Features\t: " + features + "\n";
+      assertFalse("missing " + missing, TinyAsrLoader.supports_armv82(cpuinfo));
+      assertEquals("tinyasrjni", TinyAsrLoader.library_for(cpuinfo));
+    }
+    String full = "fp asimd asimddp fphp asimdhp atomics lrcpc";
+    String mixed = "processor\t: 0\nFeatures\t: " + full + "\n"
+        + "processor\t: 1\nFeatures\t: fp asimd asimddp fphp atomics lrcpc\n";
+    assertFalse(TinyAsrLoader.supports_armv82(mixed));
+    String both = "processor\t: 0\nFeatures\t: " + full + "\n"
+        + "processor\t: 1\nFeatures\t: " + full + "\n";
+    assertTrue(TinyAsrLoader.supports_armv82(both));
+  }
+
+  @Test
   public void detectionWaitsForVoicedAudioAndNewAudio()
   {
     assertFalse(TinyAsrEngine.detect_due(31999, 0));
