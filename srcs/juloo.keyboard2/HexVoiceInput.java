@@ -444,7 +444,9 @@ public final class HexVoiceInput
     {
       this.language = HexSpeech.normalizeLanguage(language);
       this.streaming = streaming;
-      this.candidates = VoiceLanguageChoice.candidates(this.language);
+      this.candidates = VoiceLanguageChoice.orderedCandidates(this.language,
+          DirectBootAwarePreferences.get_shared_preferences(context)
+              .getString("voice_language_order", ""));
       this.job = streaming ? 0L : NEXT_BATCH_JOB.getAndIncrement();
     }
 
@@ -868,6 +870,11 @@ public final class HexVoiceInput
       String current = stream.current_language();
       boolean pending = stream.detection_pending();
       String target = selectedLanguage;
+      if (target == null && candidates.length > 1)
+      {
+        updateLanguage(VoiceLanguageChoice.AUTO, pending);
+        return;
+      }
       if (target != null && !target.equals(current))
       {
         // An override was requested: keep showing the target while the worker applies it.

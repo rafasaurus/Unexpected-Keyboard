@@ -17,21 +17,33 @@ public final class VoiceLanguageChoice
     return TinyAsrEngine.candidates_of(spec);
   }
 
+  public static String[] orderedCandidates(String spec, String order)
+  {
+    String[] candidates = candidates(spec);
+    java.util.LinkedHashSet<String> ordered = new java.util.LinkedHashSet<String>();
+    if (order != null)
+      for (String code : order.split(","))
+      {
+        String match = TinyAsrEngine.candidate_language(candidates, code);
+        if (match != null)
+          ordered.add(match);
+      }
+    java.util.Collections.addAll(ordered, candidates);
+    return ordered.toArray(new String[0]);
+  }
+
   /** The candidate matching [language] (case-insensitive), or null when unlisted. */
   public static String resolve(String[] candidates, String language)
   {
     return TinyAsrEngine.candidate_language(candidates, language);
   }
 
-  /** Language shown before a streaming session reports one: the only candidate, or the primary
-      ("!") candidate of a primary spec, else "auto" while detection is pending. */
+  /** Multi-language recognition starts in AUTO even when it has a preferred starting language. */
   public static String initial(String spec, String[] candidates)
   {
     if (candidates == null || candidates.length == 0)
       return AUTO;
     if (candidates.length == 1)
-      return candidates[0];
-    if (TinyAsrEngine.primary_mode(spec))
       return candidates[0];
     return AUTO;
   }

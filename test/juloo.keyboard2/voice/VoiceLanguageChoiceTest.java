@@ -13,7 +13,14 @@ public class VoiceLanguageChoiceTest
   {
     String[] candidates = VoiceLanguageChoice.candidates("!hy,en,ru");
     assertArrayEquals(new String[] { "hy", "en", "ru" }, candidates);
-    assertEquals("hy", VoiceLanguageChoice.initial("!hy,en,ru", candidates));
+    assertEquals("auto", VoiceLanguageChoice.initial("!hy,en,ru", candidates));
+  }
+
+  @Test
+  public void chipOrderCanDifferFromLayoutPrimary()
+  {
+    assertArrayEquals(new String[]{"hy", "en", "ru"},
+        VoiceLanguageChoice.orderedCandidates("!ru,hy,en", "hy,en,ru"));
   }
 
   @Test
