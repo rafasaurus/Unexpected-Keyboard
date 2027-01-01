@@ -27,8 +27,8 @@ android {
     applicationId = "com.rafael.unexpectedkeyboard.hex"
     minSdk = 21
     targetSdk { version = release(36) }
-    versionCode = 89
-    versionName = "2.9.7-bubble"
+    versionCode = 90
+    versionName = "2.9.8-bubble"
     vectorDrawables.generatedDensities() // Reproducibility
 
     ndk {
