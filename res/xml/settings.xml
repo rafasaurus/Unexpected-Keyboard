@@ -17,7 +17,7 @@
     <ListPreference android:key="split_layout" android:defaultValue="wide" android:entries="@array/pref_split_layout_entries" android:entryValues="@array/pref_split_layout_values" android:title="@string/pref_split_layout" android:summary="%s" />
   </PreferenceCategory>
   <PreferenceCategory android:title="@string/pref_category_suggestions">
-    <CheckBoxPreference android:key="suggestions" android:defaultValue="true" android:title="@string/pref_suggestions_title" android:summary="@string/pref_suggestions_summary" />
+    <CheckBoxPreference android:key="suggestions" android:defaultValue="false" android:title="@string/pref_suggestions_title" android:summary="@string/pref_suggestions_summary" />
     <CheckBoxPreference android:key="space_bar_auto_complete" android:defaultValue="false" android:title="@string/pref_space_bar_auto_complete_title" android:summary="@string/pref_space_bar_auto_complete_summary" />
     <CheckBoxPreference android:key="suggestions_add_space" android:defaultValue="true" android:title="@string/pref_suggestions_add_space_title" android:summary="@string/pref_suggestions_add_space_summary" />
   </PreferenceCategory>
@@ -71,5 +71,13 @@
   </PreferenceCategory>
   <PreferenceCategory android:title="@string/pref_category_clipboard">
     <ListPreference android:key="clipboard_history_duration" android:defaultValue="5" android:entries="@array/pref_clipboard_history_duration_entries" android:entryValues="@array/pref_clipboard_history_duration_values" android:title="@string/pref_clipboard_history_duration" android:summary="%s" />
+  </PreferenceCategory>
+  <PreferenceCategory android:title="@string/pref_category_voice">
+    <ListPreference android:key="voice_language_mode" android:defaultValue="auto" android:entries="@array/pref_voice_language_mode_entries" android:entryValues="@array/pref_voice_language_mode_values" android:title="@string/pref_voice_language_mode_title" android:summary="%s" />
+    <MultiSelectListPreference android:key="voice_languages" android:defaultValue="@array/pref_voice_languages_default" android:entries="@array/pref_voice_languages_entries" android:entryValues="@array/pref_voice_languages_values" android:title="@string/pref_voice_languages_title" android:summary="@string/pref_voice_languages_summary" />
+    <ListPreference android:key="voice_hy_model" android:defaultValue="tinyasr" android:entries="@array/pref_voice_hy_model_entries" android:entryValues="@array/pref_voice_hy_model_values" android:title="@string/pref_voice_hy_model_title" android:summary="%s" />
+    <CheckBoxPreference android:key="voice_streaming" android:defaultValue="false" android:title="@string/pref_voice_streaming_title" android:summary="@string/pref_voice_streaming_summary" />
+    <CheckBoxPreference android:key="voice_bar" android:defaultValue="true" android:title="@string/pref_voice_bar_title" android:summary="@string/pref_voice_bar_summary" />
+    <juloo.keyboard2.prefs.LayoutLanguageMapPreference android:key="voice_layout_map" android:persistent="false" android:title="@string/pref_voice_layout_map_title" android:summary="@string/pref_voice_layout_map_none" />
   </PreferenceCategory>
 </PreferenceScreen>

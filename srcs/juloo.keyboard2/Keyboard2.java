@@ -1,8 +1,10 @@
 package juloo.keyboard2;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
 import android.inputmethodservice.InputMethodService;
@@ -20,6 +22,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.InputMethodSubtype;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.Toast;
+import androidx.core.content.ContextCompat;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -40,6 +44,8 @@ public class Keyboard2 extends InputMethodService
   private ViewGroup _keyboard_container_view;
   private Keyboard2View _keyboard_layout_view;
   private CandidatesView _candidates_view;
+  private VoiceBarView _voice_bar;
+  private HexVoiceInput.State _voice_state = HexVoiceInput.State.IDLE;
   private Suggestions _suggestions;
   private KeyEventHandler _keyeventhandler;
 
@@ -48,6 +54,11 @@ public class Keyboard2 extends InputMethodService
   private ViewGroup _emojiPane = null;
   private ViewGroup _clipboard_pane = null;
   private Handler _handler;
+  private HexVoiceInput _hexVoiceInput;
+  private boolean _startVoiceAfterPermission;
+  private boolean _voicePushToTalkActive;
+  private boolean _voiceComposing;
+  private Toast _voiceStateToast;
 
   private Config _config;
 
@@ -90,6 +101,7 @@ public class Keyboard2 extends InputMethodService
         _foldStateTracker.isUnfolded(), _dictionaries);
     _config = Config.globalConfig();
     Receiver recvr = this.new Receiver();
+    _hexVoiceInput = new HexVoiceInput(this, recvr);
     _suggestions = new Suggestions(recvr, _config);
     _keyeventhandler = new KeyEventHandler(_config, recvr, _suggestions);
     KeyValue.Stateful._handler = recvr;
@@ -104,9 +116,10 @@ public class Keyboard2 extends InputMethodService
 
   @Override
   public void onDestroy() {
-    super.onDestroy();
-
+    _voicePushToTalkActive = false;
+    _hexVoiceInput.shutdown();
     _foldStateTracker.close();
+    super.onDestroy();
   }
 
   private void create_keyboard_view()
@@ -114,6 +127,29 @@ public class Keyboard2 extends InputMethodService
     _keyboard_container_view = (ViewGroup)inflate_view(R.layout.keyboard);
     _keyboard_layout_view = (Keyboard2View)_keyboard_container_view.findViewById(R.id.keyboard_view);
     _candidates_view = (CandidatesView)_keyboard_container_view.findViewById(R.id.candidates_view);
+    _voice_bar = (VoiceBarView)_keyboard_container_view.findViewById(R.id.voice_bar);
+    _voice_bar.set_listener(new VoiceBarView.Listener()
+    {
+      @Override
+      public void onVoiceTap() { toggle_voice_input(); }
+
+      @Override
+      public void onVoiceHoldStart() { start_voice_hold(); }
+
+      @Override
+      public void onVoiceHoldEnd() { stop_voice_hold(); }
+
+      @Override
+      public void onVoiceCancel() { cancel_voice_input(); }
+
+      @Override
+      public void onVoiceLanguageTap()
+      {
+        run_voice_action(() -> _hexVoiceInput.cycleLanguage());
+      }
+    });
+    _voice_bar.set_state(_voice_state);
+    _voice_bar.set_bar_enabled(_config.voice_bar);
   }
 
   InputMethodManager get_imm()
@@ -181,6 +217,8 @@ public class Keyboard2 extends InputMethodService
     _keyboard_container_view.setBackground(bg);
     _keyboard_layout_view.reset();
     refresh_candidates_view();
+    if (_voice_bar != null)
+      _voice_bar.set_bar_enabled(_config.voice_bar);
   }
 
   /** Show the keyboard when the window below the current one gets the focus
@@ -220,6 +258,8 @@ public class Keyboard2 extends InputMethodService
   @Override
   public void onStartInputView(EditorInfo info, boolean restarting)
   {
+    _voicePushToTalkActive = false;
+    _hexVoiceInput.cancel();
     _config.editor_config.refresh(info, getResources());
     refresh_config();
     _config.refresh_special_layout(getResources());
@@ -227,6 +267,12 @@ public class Keyboard2 extends InputMethodService
     _keyeventhandler.started();
     setInputView(_keyboard_container_view);
     Logs.debug_startup_input_view(info, _config);
+    if (_startVoiceAfterPermission)
+    {
+      _startVoiceAfterPermission = false;
+      if (has_record_audio_permission())
+        _handler.post(() -> start_voice_input());
+    }
   }
 
   @Override
@@ -330,8 +376,110 @@ public class Keyboard2 extends InputMethodService
   @Override
   public void onFinishInputView(boolean finishingInput)
   {
+    _voicePushToTalkActive = false;
+    _hexVoiceInput.cancel();
     super.onFinishInputView(finishingInput);
     _keyboard_layout_view.reset();
+  }
+
+  private boolean has_record_audio_permission()
+  {
+    return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+      == PackageManager.PERMISSION_GRANTED;
+  }
+
+  /** The dictation language spec, driven by the chosen "Languages I speak": in layout mode the
+      layout's language is primary ("!") when it is one of the chosen languages; otherwise (and in
+      automatic mode) the chosen languages are detected among and switched between while
+      speaking. No language outside the chosen list is forced. */
+  private String voice_language()
+  {
+    boolean layout = "layout".equals(_config.voice_language_mode);
+    String lang = layout
+        ? VoiceLanguage.resolve(true, _config.current_layout_index(),
+            _config.layouts, _config.current_layout_unmodified())
+        : "auto";
+    return VoiceLanguage.spec_for(layout, lang, _config.voice_languages,
+        juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES);
+  }
+
+  private void toggle_voice_input()
+  {
+    _voicePushToTalkActive = false;
+    if (_hexVoiceInput.isActive())
+    {
+      run_voice_action(() -> _hexVoiceInput.toggle(voice_language(), _config.voice_streaming));
+      return;
+    }
+    if (!has_record_audio_permission())
+    {
+      _startVoiceAfterPermission = true;
+      Intent intent = new Intent(this, VoicePermissionActivity.class);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      startActivity(intent);
+      return;
+    }
+    _startVoiceAfterPermission = false;
+    run_voice_action(() -> _hexVoiceInput.start(voice_language(), _config.voice_streaming));
+  }
+
+  private void start_voice_input()
+  {
+    _voicePushToTalkActive = false;
+    run_voice_action(() -> _hexVoiceInput.start(voice_language(), _config.voice_streaming));
+  }
+
+  private void start_voice_hold()
+  {
+    if (_hexVoiceInput.isActive())
+    {
+      Log.i("Unexpected/HexASR", "voice_hold_ignored_already_active");
+      return;
+    }
+    if (!has_record_audio_permission())
+    {
+      _startVoiceAfterPermission = false;
+      Intent intent = new Intent(this, VoicePermissionActivity.class);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      startActivity(intent);
+      return;
+    }
+    run_voice_action(() -> {
+      _hexVoiceInput.start(voice_language(), _config.voice_streaming);
+      _voicePushToTalkActive = true;
+    });
+  }
+
+  private void stop_voice_hold()
+  {
+    if (!_voicePushToTalkActive)
+      return;
+    _voicePushToTalkActive = false;
+    run_voice_action(() -> _hexVoiceInput.stop());
+  }
+
+  /** The voice bar's ✕: discard the dictation without inserting anything. */
+  private void cancel_voice_input()
+  {
+    _voicePushToTalkActive = false;
+    run_voice_action(() -> _hexVoiceInput.cancel());
+  }
+
+  private void run_voice_action(Runnable action)
+  {
+    try
+    {
+      action.run();
+    }
+    catch (RuntimeException error)
+    {
+      Log.e("Unexpected/HexASR", "Voice input action failed", error);
+      Toast.makeText(this,
+          getString(R.string.toast_voice_input_failed,
+            error.getMessage() == null
+              ? error.getClass().getSimpleName() : error.getMessage()),
+          Toast.LENGTH_LONG).show();
+    }
   }
 
   @Override
@@ -385,7 +533,8 @@ public class Keyboard2 extends InputMethodService
 
   /** Not static */
   public class Receiver implements KeyEventHandler.IReceiver,
-         KeyValue.Stateful.Symbol_provider, DictionarySwitcher.Callback
+         KeyValue.Stateful.Symbol_provider, DictionarySwitcher.Callback,
+         HexVoiceInput.Host
   {
     public void handle_event_key(KeyValue.Event ev)
     {
@@ -462,14 +611,18 @@ public class Keyboard2 extends InputMethodService
           break;
 
         case SWITCH_VOICE_TYPING:
-          if (!VoiceImeSwitcher.switch_to_voice_ime(Keyboard2.this, get_imm(),
-                Config.globalPrefs()))
-            _config.shouldOfferVoiceTyping = false;
+          Log.i("Unexpected/HexASR", "voice_key_event=toggle");
+          toggle_voice_input();
           break;
 
         case SWITCH_VOICE_TYPING_CHOOSER:
-          VoiceImeSwitcher.choose_voice_ime(Keyboard2.this, get_imm(),
-              Config.globalPrefs());
+          Log.i("Unexpected/HexASR", "voice_key_event=hold_start");
+          start_voice_hold();
+          break;
+
+        case STOP_VOICE_TYPING_HOLD:
+          Log.i("Unexpected/HexASR", "voice_key_event=hold_stop");
+          stop_voice_hold();
           break;
 
         case HIDE_SELF:
@@ -500,6 +653,79 @@ public class Keyboard2 extends InputMethodService
     public InputConnection getCurrentInputConnection()
     {
       return Keyboard2.this.getCurrentInputConnection();
+    }
+
+    public void onVoiceStateChanged(HexVoiceInput.State state)
+    {
+      if (state == HexVoiceInput.State.IDLE)
+        _voiceComposing = false;
+      _keyboard_layout_view.set_voice_input_active(
+          state == HexVoiceInput.State.CONNECTING
+          || state == HexVoiceInput.State.LISTENING);
+      _voice_state = state;
+      _voice_bar.set_state(state);
+      if (_voiceStateToast != null)
+      {
+        _voiceStateToast.cancel();
+        _voiceStateToast = null;
+      }
+      // The bar shows the state, no toast needed while it is visible.
+      if (_config.voice_bar && _voice_bar.isShown())
+        return;
+      int message;
+      switch (state)
+      {
+        case CONNECTING:
+          message = R.string.toast_voice_connecting;
+          break;
+        case LISTENING:
+          message = R.string.toast_voice_listening;
+          break;
+        case FINISHING:
+        case IDLE:
+        default:
+          return;
+      }
+      _voiceStateToast =
+        Toast.makeText(Keyboard2.this, message, Toast.LENGTH_SHORT);
+      _voiceStateToast.show();
+    }
+
+    public void onVoiceFailure(String message)
+    {
+      Toast.makeText(Keyboard2.this,
+          getString(R.string.toast_voice_input_failed, message),
+          Toast.LENGTH_LONG).show();
+    }
+
+    public void onVoiceLevel(float rms)
+    {
+      if (_config.voice_bar && _voice_bar.isShown())
+        _voice_bar.push_level(rms);
+    }
+
+    public void onVoiceComposing(String text)
+    {
+      boolean empty = text == null || text.isEmpty();
+      if (empty && !_voiceComposing)
+        return;
+      InputConnection conn = getCurrentInputConnection();
+      if (conn != null)
+        conn.setComposingText(empty ? "" : text, 1);
+      _voiceComposing = !empty;
+    }
+
+    public void onVoiceLanguage(String language, boolean pending)
+    {
+      if (_voice_bar != null)
+        _voice_bar.set_language(language, pending);
+    }
+
+    public void onVoiceLimitWarning(int secondsRemaining)
+    {
+      Toast.makeText(Keyboard2.this,
+          getString(R.string.toast_voice_limit_warning, secondsRemaining),
+          Toast.LENGTH_SHORT).show();
     }
 
     public Handler getHandler()

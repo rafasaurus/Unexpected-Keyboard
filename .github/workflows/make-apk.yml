@@ -1,10 +1,8 @@
-name: Make Apk CI
+name: Build Hex Keyboard APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - master
   pull_request:
 
 jobs:
@@ -50,12 +48,19 @@ jobs:
         DEBUG_KEY_ALIAS: debug
         DEBUG_KEY_PASSWORD: debug0
 
+    - name: Artifact naming
+      run: |
+        artifact="Unexpected-Keyboard-Hex ${{github.ref_name}}"
+        artifact="${artifact//\//-}" # replace slashes
+        echo "artifact=${artifact}" >> $GITHUB_ENV
+
     - name: Upload debug APK
       id: upload
       uses: actions/upload-artifact@v7
       with:
-        name: "Unexpected-Keyboard-debug-${{ github.sha }}"
+        name: "${{env.artifact}} debug-apk"
         path: build/outputs/apk/debug/*.apk
+        if-no-files-found: error
 
     - name: Check generated files
       run:

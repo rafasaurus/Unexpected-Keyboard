@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name_release">Unexpected Keyboard</string>
     <string name="app_name_debug">Unexpected Keyboard (Debug)</string>
+    <string name="app_name_hex">Unexpected Keyboard (Hex)</string>
     <string name="short_description">Lightweight and privacy-conscious virtual keyboard for Android.</string>
     <string name="store_description">The main feature is that you can type more characters by swiping the keys towards the corners.\n\nThis application was originally designed for programmers using Termux.\nNow perfect for everyday use.\n\nThis application contains no ads and is Open Source.</string>
     <string name="pref_portrait">In portrait mode</string>
@@ -154,6 +155,42 @@
     <string name="clipboard_remove_confirm">Remove this clipboard item?</string>
     <string name="clipboard_remove_confirmed">Yes</string>
     <string name="toast_no_voice_input">No voice typing app installed</string>
+    <string name="pref_category_voice" tools:ignore="MissingTranslation">Voice input</string>
+    <string name="pref_voice_language_mode_title" tools:ignore="MissingTranslation">Dictation language</string>
+    <string name="pref_voice_language_mode_e_auto" tools:ignore="MissingTranslation">Automatic (my languages)</string>
+    <string name="pref_voice_language_mode_e_layout" tools:ignore="MissingTranslation">Follow keyboard layout</string>
+    <string name="pref_voice_languages_title" tools:ignore="MissingTranslation">Languages I speak</string>
+    <string name="pref_voice_languages_summary" tools:ignore="MissingTranslation">Languages used for voice input; several are detected and switched between while speaking</string>
+    <string name="pref_voice_language_e_en" tools:ignore="MissingTranslation">English</string>
+    <string name="pref_voice_language_e_ru" tools:ignore="MissingTranslation">Русский</string>
+    <string name="pref_voice_language_e_uk" tools:ignore="MissingTranslation">Українська</string>
+    <string name="pref_voice_language_e_hy" tools:ignore="MissingTranslation">Հայերեն</string>
+    <string name="pref_voice_language_e_ka" tools:ignore="MissingTranslation">ქართული</string>
+    <string name="pref_voice_hy_model_title" tools:ignore="MissingTranslation">Speech model (OhanASR-v1-mini: hy/en/ru; TinyASR: ka-hy)</string>
+    <string name="pref_voice_hy_model_e_ohanasr" tools:ignore="MissingTranslation">OhanASR-v1-mini (hy/en/ru)</string>
+    <string name="pref_voice_hy_model_e_tinyasr" tools:ignore="MissingTranslation">TinyASR (ka-hy, default)</string>
+    <string name="pref_voice_streaming_title" tools:ignore="MissingTranslation">Stream words while talking</string>
+    <string name="pref_voice_streaming_summary" tools:ignore="MissingTranslation">Show live text as you speak; off transcribes after you stop</string>
+    <string name="pref_voice_bar_title" tools:ignore="MissingTranslation">Show voice bar</string>
+    <string name="pref_voice_bar_summary" tools:ignore="MissingTranslation">Microphone button, waveform and cancel button above the keyboard</string>
+    <string name="pref_voice_layout_map_title" tools:ignore="MissingTranslation">Layout language mapping</string>
+    <string name="pref_voice_layout_map_summary" tools:ignore="MissingTranslation">Current layout: %1$s → %2$s</string>
+    <string name="pref_voice_layout_map_none" tools:ignore="MissingTranslation">No current layout</string>
+    <string name="pref_voice_layout_map_item" tools:ignore="MissingTranslation">%1$s → %2$s</string>
+    <string name="pref_voice_layout_map_item_current" tools:ignore="MissingTranslation">%1$s → %2$s  (current layout)</string>
+    <string name="voice_bar_start" tools:ignore="MissingTranslation">Start voice input</string>
+    <string name="voice_bar_preparing" tools:ignore="MissingTranslation">Preparing voice input</string>
+    <string name="voice_bar_finish" tools:ignore="MissingTranslation">Finish voice input</string>
+    <string name="voice_bar_cancel" tools:ignore="MissingTranslation">Cancel voice input</string>
+    <string name="voice_bar_transcribing" tools:ignore="MissingTranslation">Transcribing</string>
+    <string name="voice_bar_language" tools:ignore="MissingTranslation">Recognition language: %1$s</string>
+    <string name="toast_voice_connecting" tools:ignore="MissingTranslation">Preparing voice input…</string>
+    <string name="toast_voice_listening" tools:ignore="MissingTranslation">Listening… Tap the voice key again to stop</string>
+    <string name="toast_voice_finishing" tools:ignore="MissingTranslation">Finishing voice input…</string>
+    <string name="toast_voice_limit_warning" tools:ignore="MissingTranslation">Voice recording stops in %1$d s</string>
+    <string name="toast_voice_permission_granted" tools:ignore="MissingTranslation">Microphone permission granted</string>
+    <string name="toast_voice_permission_denied" tools:ignore="MissingTranslation">Microphone permission is required for voice input</string>
+    <string name="toast_voice_input_failed" tools:ignore="MissingTranslation">Voice input failed: %1$s</string>
     <string name="pref_category_clipboard">Clipboard</string>
     <string name="pref_clipboard_history_duration">Clipboard memory duration</string>
     <string name="pref_clipboard_history_duration_1">At most 1 minute</string>

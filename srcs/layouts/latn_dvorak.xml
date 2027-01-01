@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<keyboard name="Dvorak" script="latin">
+<keyboard name="Dvorak" script="latin" lang="en">
   <row>
     <key shift="0.5" key0="," key2="'" key3="&quot;"/>
     <key key0="." key3="&lt;" key4="&gt;"/>

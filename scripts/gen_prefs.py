@@ -41,7 +41,7 @@ def preferences():
     ]),
 
     Category("pref_category_suggestions", [
-      Bool("suggestions", True, title="pref_suggestions_title",
+      Bool("suggestions", False, title="pref_suggestions_title",
            summary="@string/pref_suggestions_summary"),
       Bool("space_bar_auto_complete", False,
            title="pref_space_bar_auto_complete_title",
@@ -191,6 +191,35 @@ def preferences():
       ], default="5", type_=TYPE.int_of_string,
          title="pref_clipboard_history_duration"),
     ]),
+
+    Category("pref_category_voice", [
+      One_of("voice_language_mode", [
+        ("auto", "pref_voice_language_mode_e_auto"),
+        ("layout", "pref_voice_language_mode_e_layout"),
+      ], title="pref_voice_language_mode_title"),
+      Multi("voice_languages", [
+        ("en", "pref_voice_language_e_en"),
+        ("ru", "pref_voice_language_e_ru"),
+        ("uk", "pref_voice_language_e_uk"),
+        ("hy", "pref_voice_language_e_hy"),
+        ("ka", "pref_voice_language_e_ka"),
+      ], ["en", "ru", "uk", "hy", "ka"],
+        title="pref_voice_languages_title",
+        summary="@string/pref_voice_languages_summary"),
+      One_of("voice_hy_model", [
+        ("ohanasr", "pref_voice_hy_model_e_ohanasr"),
+        ("tinyasr", "pref_voice_hy_model_e_tinyasr"),
+      ], default="tinyasr", title="pref_voice_hy_model_title"),
+      Bool("voice_streaming", False, title="pref_voice_streaming_title",
+           summary="@string/pref_voice_streaming_summary"),
+      Bool("voice_bar", True, title="pref_voice_bar_title",
+           summary="@string/pref_voice_bar_summary"),
+      Custom("juloo.keyboard2.prefs.LayoutLanguageMapPreference",
+             attrs={"android:key": "voice_layout_map",
+                    "android:persistent": "false"},
+             title="pref_voice_layout_map_title",
+             summary="@string/pref_voice_layout_map_none"),
+    ]),
   ]
 
 def bool_value(v): return "true" if v else "false"
@@ -254,6 +283,9 @@ class TYPE:
     int = Type("int", "getInt", int_value, str)
     float = Type("float", "getFloat", float_value, str)
     string = Type("String", "getString", string_value, str)
+    string_set = Type("java.util.Set<String>", "getStringSet",
+                      lambda values: "new java.util.HashSet<String>(java.util.Arrays.asList(%s))" % ", ".join(string_value(v) for v in values),
+                      str)
 
     int_of_string = ConvType(int, string, "int_of_string", """
   static int int_of_string(String s, int def)
@@ -355,6 +387,35 @@ class Enum(One_of):
 
     def __init__(self, key, values, **kw):
         super().__init__(key, values, type_=enum_type(key, values), **kw)
+
+class Multi(ValuePref):
+    """MultiSelectListPreference (string set); generate entries/values/default arrays."""
+
+    def __init__(self, key, values, default, **kw):
+        type_ = Type("java.util.Set<String>", "getStringSet",
+                     TYPE.string_set.java_value,
+                     lambda _d: "@array/pref_%s_default" % key)
+        arr_entries = "pref_%s_entries" % key
+        arr_values = "pref_%s_values" % key
+        arr_default = "pref_%s_default" % key
+        self.arrays = [
+                ( arr_entries, [ "@string/" + s for _, s in values ] ),
+                ( arr_values, [ v for v, _ in values ] ),
+                ( arr_default, list(default) )
+                ]
+        attrs = {
+                "android:entries": "@array/" + arr_entries,
+                "android:entryValues": "@array/" + arr_values
+                }
+        super().__init__(
+                "MultiSelectListPreference", key, default, type_,
+                attrs=attrs, **kw)
+
+    def arrays_elements(self, parent):
+        for name, items in self.arrays:
+            arr = ET.SubElement(parent, "string-array", attrib={ "name": name })
+            for it in items:
+                ET.SubElement(arr, "item").text = it
 
 class Custom(BasePref): pass
 

@@ -12,17 +12,32 @@ dependencies {
   testImplementation("junit:junit:4.13.2")
 }
 
+// Both tinyasr variants are packaged in the same APK: a generic ARMv8-A baseline and an
+// ARMv8.2-A (dotprod/fp16, cortex-a78 scheduling) tuned build. TinyAsrLoader picks one at runtime.
+val tinyasrRustDir = layout.buildDirectory.dir("tinyasr-rust")
+val tinyasrRustV82Dir = layout.buildDirectory.dir("tinyasr-rust-v82")
+val tinyasrJniLibsDir = layout.buildDirectory.dir("tinyasr-jniLibs")
+val tinyasrJniLibsV82Dir = layout.buildDirectory.dir("tinyasr-jniLibs-v82")
+
 android {
   namespace = "juloo.keyboard2"
   compileSdkVersion = "android-36"
 
   defaultConfig {
-    applicationId = "juloo.keyboard2"
+    applicationId = "com.rafael.unexpectedkeyboard.hex"
     minSdk = 21
     targetSdk { version = release(36) }
-    versionCode = 59
-    versionName = "2.3.0"
+    versionCode = 83
+    versionName = "2.9.2"
     vectorDrawables.generatedDensities() // Reproducibility
+
+    ndk {
+      abiFilters += "arm64-v8a"
+    }
+  }
+
+  androidResources {
+    noCompress += "bin"
   }
 
   sourceSets {
@@ -31,6 +46,8 @@ android {
       java.srcDirs("srcs/juloo.keyboard2", "vendor/cdict/java/juloo.cdict")
       res.srcDirs("res", "build/generated-resources")
       assets.srcDirs("assets")
+      jniLibs.srcDir(tinyasrJniLibsDir)
+      jniLibs.srcDir(tinyasrJniLibsV82Dir)
     }
 
     named("test") {
@@ -75,7 +92,7 @@ android {
         "proguard-rules.pro")
       isShrinkResources = true
       isDebuggable = false
-      resValue("string", "app_name", "@string/app_name_release")
+      resValue("string", "app_name", "@string/app_name_hex")
       signingConfig = signingConfigs["release"]
       isCrunchPngs = false // Reproducibility
     }
@@ -84,8 +101,7 @@ android {
       isMinifyEnabled = false
       isShrinkResources = false
       isDebuggable = true
-      applicationIdSuffix = ".debug"
-      resValue("string", "app_name", "@string/app_name_debug")
+      resValue("string", "app_name", "@string/app_name_hex")
       resValue("bool", "debug_logs", "true")
       signingConfig = signingConfigs["debug"]
     }
@@ -103,6 +119,98 @@ android {
 gradle.projectsEvaluated {
   if (!file("vendor/cdict/java").exists())
     throw GradleException("Git submodules not initialized. Run 'git submodule update --init'")
+}
+
+val ndkDir = android.ndkDirectory
+
+// tinyasr (Rust, cpp/tinyasr) built for arm64-v8a by the user-local rustup toolchain, then linked into a
+// JNI library with our tinyasr_jni.c bridge. Both the baseline ARMv8-A and the tuned ARMv8.2-A
+// (dotprod/fp16, cortex-a78) library are built and packaged; TinyAsrLoader selects one at runtime.
+val rustCargo = File(System.getProperty("user.home"), ".local/cargo/bin/cargo")
+val ndkBinDir = ndkDir.resolve("toolchains/llvm/prebuilt/linux-x86_64/bin")
+val tinyasrCargoArgs = arrayOf("build", "--release", "--features", "c-api",
+    "--target", "aarch64-linux-android")
+val tinyasrJniCFlags = listOf("-O2", "-fPIC", "-shared")
+
+val buildTinyAsrRust by tasks.registering(Exec::class) {
+  description = "Builds baseline libtinyasr.a for arm64-v8a"
+  workingDir = projectDir.resolve("cpp/tinyasr")
+  inputs.dir(projectDir.resolve("cpp/tinyasr/src"))
+  inputs.file(projectDir.resolve("cpp/tinyasr/Cargo.toml"))
+  inputs.property("targetCpu", "generic")
+  outputs.file(tinyasrRustDir.map { it.file("aarch64-linux-android/release/libtinyasr.a") })
+  environment("RUSTUP_HOME", File(System.getProperty("user.home"), ".local/rustup").absolutePath)
+  environment("CARGO_HOME", File(System.getProperty("user.home"), ".local/cargo").absolutePath)
+  environment("CARGO_TARGET_DIR", tinyasrRustDir.get().asFile.absolutePath)
+  environment("RUSTFLAGS", "")
+  commandLine(listOf(rustCargo.absolutePath) + tinyasrCargoArgs)
+}
+
+val buildTinyAsrRustV82 by tasks.registering(Exec::class) {
+  description = "Builds ARMv8.2-A (cortex-a78) libtinyasr.a for arm64-v8a"
+  workingDir = projectDir.resolve("cpp/tinyasr")
+  inputs.dir(projectDir.resolve("cpp/tinyasr/src"))
+  inputs.file(projectDir.resolve("cpp/tinyasr/Cargo.toml"))
+  inputs.property("targetCpu", "cortex-a78")
+  outputs.file(tinyasrRustV82Dir.map { it.file("aarch64-linux-android/release/libtinyasr.a") })
+  environment("RUSTUP_HOME", File(System.getProperty("user.home"), ".local/rustup").absolutePath)
+  environment("CARGO_HOME", File(System.getProperty("user.home"), ".local/cargo").absolutePath)
+  environment("CARGO_TARGET_DIR", tinyasrRustV82Dir.get().asFile.absolutePath)
+  environment("RUSTFLAGS", "-C target-cpu=cortex-a78")
+  commandLine(listOf(rustCargo.absolutePath) + tinyasrCargoArgs)
+}
+
+val buildTinyAsrJni by tasks.registering(Exec::class) {
+  description = "Builds baseline libtinyasrjni.so for arm64-v8a"
+  dependsOn(buildTinyAsrRust)
+  inputs.file(projectDir.resolve("cpp/tinyasr/tinyasr_jni.c"))
+  inputs.dir(projectDir.resolve("cpp/tinyasr/include"))
+  inputs.file(tinyasrRustDir.map { it.file("aarch64-linux-android/release/libtinyasr.a") })
+  inputs.property("target", "generic")
+  val output = tinyasrJniLibsDir.get().asFile.resolve("arm64-v8a/libtinyasrjni.so")
+  output.parentFile.mkdirs()
+  outputs.file(output)
+  val javaHome = System.getProperty("java.home")
+  commandLine(
+    listOf(ndkBinDir.resolve("aarch64-linux-android21-clang").absolutePath) +
+    tinyasrJniCFlags + listOf(
+      "-I", projectDir.resolve("cpp/tinyasr/include").absolutePath,
+      "-I", "$javaHome/include",
+      "-I", "$javaHome/include/linux",
+      projectDir.resolve("cpp/tinyasr/tinyasr_jni.c").absolutePath,
+      tinyasrRustDir.get().asFile.resolve("aarch64-linux-android/release/libtinyasr.a").absolutePath,
+      "-o", output.absolutePath,
+      "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections",
+      "-Wl,-z,max-page-size=16384"
+    )
+  )
+}
+
+val buildTinyAsrJniV82 by tasks.registering(Exec::class) {
+  description = "Builds ARMv8.2-A libtinyasrjni_v82.so for arm64-v8a"
+  dependsOn(buildTinyAsrRustV82)
+  inputs.file(projectDir.resolve("cpp/tinyasr/tinyasr_jni.c"))
+  inputs.dir(projectDir.resolve("cpp/tinyasr/include"))
+  inputs.file(tinyasrRustV82Dir.map { it.file("aarch64-linux-android/release/libtinyasr.a") })
+  inputs.property("target", "armv8.2a")
+  val output = tinyasrJniLibsV82Dir.get().asFile.resolve("arm64-v8a/libtinyasrjni_v82.so")
+  output.parentFile.mkdirs()
+  outputs.file(output)
+  val javaHome = System.getProperty("java.home")
+  commandLine(
+    listOf(ndkBinDir.resolve("aarch64-linux-android21-clang").absolutePath) +
+    tinyasrJniCFlags + listOf(
+      "-march=armv8.2-a+dotprod+fp16",
+      "-I", projectDir.resolve("cpp/tinyasr/include").absolutePath,
+      "-I", "$javaHome/include",
+      "-I", "$javaHome/include/linux",
+      projectDir.resolve("cpp/tinyasr/tinyasr_jni.c").absolutePath,
+      tinyasrRustV82Dir.get().asFile.resolve("aarch64-linux-android/release/libtinyasr.a").absolutePath,
+      "-o", output.absolutePath,
+      "-llog", "-lm", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections",
+      "-Wl,-z,max-page-size=16384"
+    )
+  )
 }
 
 val buildKeyboardFont by tasks.registering(Exec::class) {
@@ -200,7 +308,7 @@ val copyLayoutDefinitions by tasks.registering(Copy::class) {
 }
 
 tasks.named("preBuild") {
-  dependsOn(initDebugKeystore, copyRawQwertyUS, copyLayoutDefinitions)
+  dependsOn(initDebugKeystore, copyRawQwertyUS, copyLayoutDefinitions, buildTinyAsrJni, buildTinyAsrJniV82)
   // 'mustRunAfter' defines ordering between tasks (which is required by
   // Gradle) but doesn't create a dependency. These rules update files that are
   // checked in the repository that don't need to be updated during regular

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<keyboard name="WORKMAN (US)" script="latin">
+<keyboard name="WORKMAN (US)" script="latin" lang="en">
   <row>
     <key key0="q" key2="1" key4="loc esc"/>
     <key key0="d" key1="~" key2="2" key3="\@"/>
