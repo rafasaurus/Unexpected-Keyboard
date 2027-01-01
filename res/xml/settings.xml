@@ -79,5 +79,7 @@
     <CheckBoxPreference android:key="voice_streaming" android:defaultValue="false" android:title="@string/pref_voice_streaming_title" android:summary="@string/pref_voice_streaming_summary" />
     <CheckBoxPreference android:key="voice_bar" android:defaultValue="true" android:title="@string/pref_voice_bar_title" android:summary="@string/pref_voice_bar_summary" />
     <juloo.keyboard2.prefs.LayoutLanguageMapPreference android:key="voice_layout_map" android:persistent="false" android:title="@string/pref_voice_layout_map_title" android:summary="@string/pref_voice_layout_map_none" />
+    <CheckBoxPreference android:key="voice_bubble" android:defaultValue="false" android:title="@string/pref_voice_bubble_title" android:summary="@string/pref_voice_bubble_summary" />
+    <Preference android:key="voice_bubble_accessibility" android:title="@string/pref_voice_bubble_accessibility_title" android:summary="@string/pref_voice_bubble_accessibility_summary" />
   </PreferenceCategory>
 </PreferenceScreen>

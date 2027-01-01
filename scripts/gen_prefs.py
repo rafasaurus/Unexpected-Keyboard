@@ -219,6 +219,12 @@ def preferences():
                     "android:persistent": "false"},
              title="pref_voice_layout_map_title",
              summary="@string/pref_voice_layout_map_none"),
+      Bool("voice_bubble", False, title="pref_voice_bubble_title",
+           summary="@string/pref_voice_bubble_summary"),
+      Custom("Preference",
+             attrs={"android:key": "voice_bubble_accessibility"},
+             title="pref_voice_bubble_accessibility_title",
+             summary="@string/pref_voice_bubble_accessibility_summary"),
     ]),
   ]
 

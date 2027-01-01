@@ -40,6 +40,9 @@ import juloo.keyboard2.suggestions.Suggestions;
 public class Keyboard2 extends InputMethodService
   implements SharedPreferences.OnSharedPreferenceChangeListener
 {
+  /** The bound IME instance, used by the floating voice bubble as a text insertion fallback. */
+  private static volatile Keyboard2 _instance;
+
   /** The view containing the keyboard and candidates view. */
   private ViewGroup _keyboard_container_view;
   private Keyboard2View _keyboard_layout_view;
@@ -93,6 +96,7 @@ public class Keyboard2 extends InputMethodService
   public void onCreate()
   {
     super.onCreate();
+    _instance = this;
     SharedPreferences prefs = DirectBootAwarePreferences.get_shared_preferences(this);
     _handler = new Handler(getMainLooper());
     _foldStateTracker = new FoldStateTracker(this);
@@ -116,10 +120,51 @@ public class Keyboard2 extends InputMethodService
 
   @Override
   public void onDestroy() {
+    if (_instance == this)
+      _instance = null;
     _voicePushToTalkActive = false;
     _hexVoiceInput.shutdown();
     _foldStateTracker.close();
     super.onDestroy();
+  }
+
+  /** Commits [text] through this keyboard's active InputConnection when it is bound to the
+      focused text field (used by the floating voice bubble). Never commits into a password
+      field, and requires [expectedPackage] to match the current editor when known. */
+  public static boolean commitTextToActiveField(String text, String expectedPackage)
+  {
+    Keyboard2 keyboard = _instance;
+    if (keyboard == null || text == null || text.isEmpty())
+      return false;
+    try
+    {
+      EditorInfo info = keyboard.getCurrentInputEditorInfo();
+      if (info == null)
+        return false;
+      int inputType = info.inputType;
+      int typeClass = inputType & InputType.TYPE_MASK_CLASS;
+      int variation = inputType & InputType.TYPE_MASK_VARIATION;
+      if (typeClass == InputType.TYPE_CLASS_TEXT
+          && (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+              || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+              || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
+        return false;
+      if (typeClass == InputType.TYPE_CLASS_NUMBER
+          && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        return false;
+      if (expectedPackage != null && info.packageName != null
+          && !expectedPackage.equals(info.packageName.toString()))
+        return false;
+      InputConnection connection = keyboard.getCurrentInputConnection();
+      if (connection == null)
+        return false;
+      return connection.commitText(text, 1);
+    }
+    catch (RuntimeException e)
+    {
+      Log.w("Unexpected/VoiceBubble", "keyboard commitText failed", e);
+      return false;
+    }
   }
 
   private void create_keyboard_view()

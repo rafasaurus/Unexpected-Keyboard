@@ -66,6 +66,9 @@ public final class HexVoiceInput
     void onVoiceLanguage(String language, boolean pending);
     /** Seconds left before the recording cap is reached; on the main thread. */
     void onVoiceLimitWarning(int secondsRemaining);
+    /** The final transcript when [getCurrentInputConnection] is null (e.g. the floating bubble);
+        on the main thread. */
+    default void onVoiceText(String text) {}
   }
 
   private final Context context;
@@ -350,6 +353,8 @@ public final class HexVoiceInput
         InputConnection connection = host.getCurrentInputConnection();
         if (connection != null)
           connection.commitText(text, 1);
+        else
+          host.onVoiceText(text);
       }
       host.onVoiceStateChanged(State.IDLE);
     });

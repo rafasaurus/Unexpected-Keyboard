@@ -54,6 +54,7 @@ public class ConfigPrefs
   public String voice_hy_model;
   public boolean voice_streaming;
   public boolean voice_bar;
+  public boolean voice_bubble;
 
   protected void load(SharedPreferences prefs)
   {
@@ -106,6 +107,7 @@ public class ConfigPrefs
     voice_hy_model = prefs.getString("voice_hy_model", "tinyasr");
     voice_streaming = prefs.getBoolean("voice_streaming", false);
     voice_bar = prefs.getBoolean("voice_bar", true);
+    voice_bubble = prefs.getBoolean("voice_bubble", false);
   }
 
   static enum Change_method_key_replacement

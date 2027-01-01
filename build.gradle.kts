@@ -28,7 +28,7 @@ android {
     minSdk = 21
     targetSdk { version = release(36) }
     versionCode = 83
-    versionName = "2.9.2"
+    versionName = "2.9.2-bubble"
     vectorDrawables.generatedDensities() // Reproducibility
 
     ndk {
