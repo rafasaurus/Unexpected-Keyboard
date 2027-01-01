@@ -1,0 +1,10 @@
+Armenian and Russian word-frequency lists are derived from FrequencyWords:
+https://github.com/hermitdave/FrequencyWords
+Licensed under Creative Commons Attribution-ShareAlike 4.0 International:
+https://creativecommons.org/licenses/by-sa/4.0/
+The lists in this application were selected and formatted by the contributors
+to https://github.com/munvard/Unexpected-Keyboard, commit db1e2de.
+The license headers in the individual lists are retained.
+
+The language tracker, phrase splitter, Russian-word handling, and associated
+TinyASR and JNI changes were adapted from the same source commit.

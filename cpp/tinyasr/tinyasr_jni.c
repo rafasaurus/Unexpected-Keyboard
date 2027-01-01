@@ -16,6 +16,8 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
 
 #define PUSH_CHUNK 16000
+/* Enough for "implement" to win over its Armenian spelling; plain Armenian stays as it was. */
+#define PHRASE_SCORE 1.0f
 #define ABORT_RING_SIZE 16
 
 /* Recently aborted decode job ids (unique monotonic ids from Java); lock-free so abort() can be
@@ -138,7 +140,7 @@ static void drain(tinyasr_file *f, buffer *b)
 
 JNIEXPORT jbyteArray JNICALL
 Java_juloo_keyboard2_voice_TinyAsrNative_decode(JNIEnv *env, jclass cls,
-    jlong handle, jshortArray pcm, jint count, jstring language, jlong job)
+    jlong handle, jshortArray pcm, jint count, jstring language, jstring phrases, jlong job)
 {
   tinyasr_models *m = (tinyasr_models *)(intptr_t)handle;
   if (m == NULL || pcm == NULL || count < 1 || job_is_aborted(job))
@@ -156,6 +158,17 @@ Java_juloo_keyboard2_voice_TinyAsrNative_decode(JNIEnv *env, jclass cls,
   {
     LOGE("file_new failed: %s", err);
     return NULL;
+  }
+  if (phrases != NULL)
+  {
+    const char *list = (*env)->GetStringUTFChars(env, phrases, NULL);
+    if (list == NULL)
+    {
+      tinyasr_file_free(f);
+      return NULL;
+    }
+    tinyasr_file_set_phrases(f, list, PHRASE_SCORE);
+    (*env)->ReleaseStringUTFChars(env, phrases, list);
   }
   jshort *shorts = malloc((size_t)count * sizeof(jshort));
   float *floats = malloc((size_t)count * sizeof(float));
@@ -433,5 +446,73 @@ done:
   free(shorts);
   free(floats);
   (*env)->ReleaseStringUTFChars(env, candidates, cand);
+  return result;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_takeFit(JNIEnv *env, jclass cls)
+{
+  (void)env;
+  (void)cls;
+  return tinyasr_take_fit();
+}
+
+#define MAX_CANDIDATES 16
+
+JNIEXPORT jfloatArray JNICALL
+Java_juloo_keyboard2_voice_TinyAsrNative_lidProbabilities(JNIEnv *env, jclass cls,
+    jlong handle, jshortArray pcm, jint offset, jint count, jstring candidates)
+{
+  (void)cls;
+  TinylidModel *m = (TinylidModel *)(intptr_t)handle;
+  if (m == NULL || pcm == NULL || candidates == NULL || offset < 0 || count < 1
+      || offset > (*env)->GetArrayLength(env, pcm) - count)
+    return NULL;
+  char codes[128];
+  const char *listed = (*env)->GetStringUTFChars(env, candidates, NULL);
+  if (listed == NULL)
+    return NULL;
+  int length = snprintf(codes, sizeof codes, "%s", listed);
+  (*env)->ReleaseStringUTFChars(env, candidates, listed);
+  if (length < 0 || (size_t)length >= sizeof codes)
+    return NULL;
+  uint32_t known = tinylid_num_languages(m);
+  jshort *shorts = malloc((size_t)count * sizeof(jshort));
+  float *floats = malloc((size_t)count * sizeof(float));
+  float *speech = malloc((size_t)count * sizeof(float));
+  float *probs = calloc(known, sizeof(float));
+  jfloatArray result = NULL;
+  if (shorts == NULL || floats == NULL || speech == NULL || probs == NULL)
+    goto done;
+  (*env)->GetShortArrayRegion(env, pcm, offset, count, shorts);
+  if ((*env)->ExceptionCheck(env))
+    goto done;
+  for (int i = 0; i < count; i++)
+    floats[i] = (float)shorts[i] / 32768.0f;
+  int64_t heard = tinylid_speech(m, floats, (size_t)count, speech);
+  if (heard == 0)
+    goto done;
+  /* -1: no voice detector, so everything is taken as speech. */
+  if (tinylid_predict(m, heard < 0 ? floats : speech, heard < 0 ? (size_t)count : (size_t)heard,
+      16000, 0, probs) != 0 || tinylid_restrict(m, probs, codes, probs) != 0)
+  {
+    LOGE("tinylid_predict failed");
+    goto done;
+  }
+  float found[MAX_CANDIDATES] = {0};
+  jsize wanted = 0;
+  char *rest = codes;
+  for (char *code; wanted < MAX_CANDIDATES && (code = strtok_r(rest, ",", &rest)) != NULL; wanted++)
+    for (uint32_t l = 0; l < known; l++)
+      if (strcmp(tinylid_language(m, l), code) == 0)
+        found[wanted] = probs[l];
+  result = (*env)->NewFloatArray(env, wanted);
+  if (result != NULL)
+    (*env)->SetFloatArrayRegion(env, result, 0, wanted, found);
+done:
+  free(shorts);
+  free(floats);
+  free(speech);
+  free(probs);
   return result;
 }

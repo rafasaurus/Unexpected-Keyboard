@@ -1303,6 +1303,26 @@ impl IhCache {
 /// Most zero-duration tokens on one frame in TDT greedy before it is forced on (the server scorer's max_sym).
 const TDT_MAX_SYM: usize = 5;
 
+/// How well the beam searches since the last [`take_fit`] explained their audio: summed log-probability of the chosen
+/// texts (f32 bits) and encoder frames. Lets a caller decode unclear speech in several languages and keep the best.
+static FIT_LOGP: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static FIT_FRAMES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Mean log-probability per encoder frame (40 ms) since the last call, None without any search. For one decoding at a
+/// time in the whole process: the counters are shared.
+pub fn take_fit() -> Option<f32> {
+    use core::sync::atomic::Ordering::Relaxed;
+    let logp = f32::from_bits(FIT_LOGP.swap(0, Relaxed));
+    let frames = FIT_FRAMES.swap(0, Relaxed);
+    if frames == 0 { None } else { Some(logp / frames as f32) }
+}
+
+fn add_fit(logp: f32, frames: usize) {
+    use core::sync::atomic::Ordering::Relaxed;
+    FIT_LOGP.store((f32::from_bits(FIT_LOGP.load(Relaxed)) + logp).to_bits(), Relaxed);
+    FIT_FRAMES.fetch_add(frames as u32, Relaxed);
+}
+
 /// One beam-search hypothesis: decoder state, total log-probability, tokens, context graph state.
 #[derive(Clone)]
 pub struct Hyp {
@@ -2350,6 +2370,7 @@ impl Model {
                 h.logp += cg.finalize(h.ctx);
             }
         }
+        add_fit(done.iter().map(|h| h.logp).fold(f32::MIN, f32::max), t);
         Model::best(&done)
     }
 
@@ -2438,6 +2459,7 @@ impl Model {
                         h.logp += cg.finalize(h.ctx);
                     }
                 }
+                add_fit(hyps.iter().map(|h| h.logp).fold(f32::MIN, f32::max), te);
                 return Model::best(&hyps);
             }
             let mut dec = Decoding::new(self, lang);

@@ -17,19 +17,11 @@ public final class VoiceLanguageChoice
     return TinyAsrEngine.candidates_of(spec);
   }
 
-  public static String[] orderedCandidates(String spec, String order)
+  /** Final streaming correction must not override an explicit language choice. */
+  public static boolean needsTracker(String[] candidates, boolean manualOverrideUsed)
   {
-    String[] candidates = candidates(spec);
-    java.util.LinkedHashSet<String> ordered = new java.util.LinkedHashSet<String>();
-    if (order != null)
-      for (String code : order.split(","))
-      {
-        String match = TinyAsrEngine.candidate_language(candidates, code);
-        if (match != null)
-          ordered.add(match);
-      }
-    java.util.Collections.addAll(ordered, candidates);
-    return ordered.toArray(new String[0]);
+    return !manualOverrideUsed && candidates != null && candidates.length > 0
+        && (candidates.length > 1 || "hy".equals(candidates[0]));
   }
 
   /** The candidate matching [language] (case-insensitive), or null when unlisted. */

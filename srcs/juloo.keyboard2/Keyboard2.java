@@ -399,11 +399,8 @@ public class Keyboard2 extends InputMethodService
         ? VoiceLanguage.resolve(true, _config.current_layout_index(),
             _config.layouts, _config.current_layout_unmodified())
         : "auto";
-    android.content.SharedPreferences prefs = DirectBootAwarePreferences.get_shared_preferences(this);
-    return VoiceLanguage.prioritySpec(layout, lang, _config.voice_languages,
-        juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES,
-        prefs.getString("voice_language_order", ""),
-        prefs.getBoolean("voice_priority_first", false));
+    return VoiceLanguage.spec_for(layout, lang, _config.voice_languages,
+        juloo.keyboard2.voice.TinyAsrEngine.LANGUAGES);
   }
 
   private void toggle_voice_input()

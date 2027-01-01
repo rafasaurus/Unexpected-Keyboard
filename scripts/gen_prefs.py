@@ -206,12 +206,6 @@ def preferences():
       ], ["en", "ru", "uk", "hy", "ka"],
         title="pref_voice_languages_title",
         summary="@string/pref_voice_languages_summary"),
-      Custom("juloo.keyboard2.prefs.VoicePriorityPreference",
-             attrs={"android:key": "voice_language_priority", "android:persistent": "false"},
-             title="pref_voice_priority_title",
-             summary="@string/pref_voice_priority_summary"),
-      Bool("voice_priority_first", False, title="pref_voice_priority_first_title",
-           summary="@string/pref_voice_priority_first_summary"),
       One_of("voice_hy_model", [
         ("ohanasr", "pref_voice_hy_model_e_ohanasr"),
         ("tinyasr", "pref_voice_hy_model_e_tinyasr"),

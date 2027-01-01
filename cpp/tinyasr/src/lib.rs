@@ -68,6 +68,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use context::DEFAULT_CONTEXT_SCORE;
+pub use model::take_fit;
 pub use file::Transcription;
 pub use session::Session;
 pub use vad::{Vad, VadState};
@@ -119,6 +120,8 @@ pub struct Word {
     pub start: f32,
     pub end: f32,
     pub join: bool,
+    /// Log-probability of its least sure part: near 0 when the model has no doubt.
+    pub sure: f32,
 }
 
 /// What recognition reports, in order.
