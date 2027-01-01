@@ -75,6 +75,8 @@
   <PreferenceCategory android:title="@string/pref_category_voice">
     <ListPreference android:key="voice_language_mode" android:defaultValue="auto" android:entries="@array/pref_voice_language_mode_entries" android:entryValues="@array/pref_voice_language_mode_values" android:title="@string/pref_voice_language_mode_title" android:summary="%s" />
     <MultiSelectListPreference android:key="voice_languages" android:defaultValue="@array/pref_voice_languages_default" android:entries="@array/pref_voice_languages_entries" android:entryValues="@array/pref_voice_languages_values" android:title="@string/pref_voice_languages_title" android:summary="@string/pref_voice_languages_summary" />
+    <juloo.keyboard2.prefs.VoicePriorityPreference android:key="voice_language_priority" android:persistent="false" android:title="@string/pref_voice_priority_title" android:summary="@string/pref_voice_priority_summary" />
+    <CheckBoxPreference android:key="voice_priority_first" android:defaultValue="false" android:title="@string/pref_voice_priority_first_title" android:summary="@string/pref_voice_priority_first_summary" />
     <ListPreference android:key="voice_hy_model" android:defaultValue="tinyasr" android:entries="@array/pref_voice_hy_model_entries" android:entryValues="@array/pref_voice_hy_model_values" android:title="@string/pref_voice_hy_model_title" android:summary="%s" />
     <CheckBoxPreference android:key="voice_streaming" android:defaultValue="false" android:title="@string/pref_voice_streaming_title" android:summary="@string/pref_voice_streaming_summary" />
     <CheckBoxPreference android:key="voice_bar" android:defaultValue="true" android:title="@string/pref_voice_bar_title" android:summary="@string/pref_voice_bar_summary" />

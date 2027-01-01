@@ -46,7 +46,7 @@ public final class VoiceLanguageChoice
       return candidates[0];
     for (int i = 0; i < candidates.length; i++)
       if (candidates[i].equals(found))
-        return candidates[(i + 1) % candidates.length];
+        return i + 1 < candidates.length ? candidates[i + 1] : AUTO;
     return candidates[0];
   }
 

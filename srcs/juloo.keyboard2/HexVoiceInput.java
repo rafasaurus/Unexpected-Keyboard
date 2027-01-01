@@ -240,11 +240,22 @@ public final class HexVoiceInput
       run = activeRun;
       if (run == null || run.cancelled || run.stopRequested)
         return false;
-      current = run.selectedLanguage != null ? run.selectedLanguage : run.publishedLanguage;
+      current = run.selectedLanguage;
     }
     String next = VoiceLanguageChoice.next(run.candidates, current);
     if (next == null)
       return false;
+    if (VoiceLanguageChoice.AUTO.equals(next))
+    {
+      synchronized (lock)
+      {
+        if (activeRun != run || run.cancelled || run.stopRequested)
+          return false;
+        run.selectedLanguage = null;
+      }
+      run.updateLanguage(VoiceLanguageChoice.AUTO, false);
+      return true;
+    }
     return overrideLanguage(next);
   }
 

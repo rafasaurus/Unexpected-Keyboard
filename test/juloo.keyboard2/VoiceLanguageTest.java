@@ -57,6 +57,20 @@ public class VoiceLanguageTest
   private static final String[] SUPPORTED = { "en", "ru", "uk", "hy", "ka" };
 
   @Test
+  public void priorityAppliesToSelectedAndAutoBehavior()
+  {
+    java.util.Set<String> selected = new HashSet<String>(Arrays.asList("en", "hy", "ru"));
+    assertEquals("hy,en,ru", VoiceLanguage.prioritySpec(false, null, selected,
+        SUPPORTED, "hy,en,ru", false));
+    assertEquals("!hy,en,ru", VoiceLanguage.prioritySpec(false, null, selected,
+        SUPPORTED, "hy,en,ru", true));
+    assertEquals("!ru,hy,en", VoiceLanguage.prioritySpec(true, "ru", selected,
+        SUPPORTED, "hy,en,ru", true));
+    assertEquals("hy,en,ru", VoiceLanguage.prioritySpec(false, null, selected,
+        SUPPORTED, "hy,hy,de,en", false));
+  }
+
+  @Test
   public void specForChosenLanguagesAndLayoutOnlyWhenChosen()
   {
     assertEquals("!hy,en,ru", VoiceLanguage.spec_for(true, "hy",

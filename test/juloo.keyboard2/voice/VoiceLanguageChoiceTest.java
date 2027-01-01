@@ -34,7 +34,7 @@ public class VoiceLanguageChoiceTest
     String[] candidates = { "hy", "en", "ru" };
     assertEquals("en", VoiceLanguageChoice.next(candidates, "hy"));
     assertEquals("ru", VoiceLanguageChoice.next(candidates, "en"));
-    assertEquals("hy", VoiceLanguageChoice.next(candidates, "ru"));
+    assertEquals("auto", VoiceLanguageChoice.next(candidates, "ru"));
     assertEquals("hy", VoiceLanguageChoice.next(candidates, "auto"));
     assertEquals("hy", VoiceLanguageChoice.next(candidates, null));
     assertEquals("hy", VoiceLanguageChoice.next(candidates, "de"));

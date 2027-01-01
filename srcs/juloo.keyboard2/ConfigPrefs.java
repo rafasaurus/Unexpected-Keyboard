@@ -51,6 +51,7 @@ public class ConfigPrefs
   public int clipboard_history_duration;
   public String voice_language_mode;
   public java.util.Set<String> voice_languages;
+  public boolean voice_priority_first;
   public String voice_hy_model;
   public boolean voice_streaming;
   public boolean voice_bar;
@@ -103,6 +104,7 @@ public class ConfigPrefs
     clipboard_history_duration = int_of_string(prefs.getString("clipboard_history_duration", "5"), 5);
     voice_language_mode = prefs.getString("voice_language_mode", "auto");
     voice_languages = prefs.getStringSet("voice_languages", new java.util.HashSet<String>(java.util.Arrays.asList("en", "ru", "uk", "hy", "ka")));
+    voice_priority_first = prefs.getBoolean("voice_priority_first", false);
     voice_hy_model = prefs.getString("voice_hy_model", "tinyasr");
     voice_streaming = prefs.getBoolean("voice_streaming", false);
     voice_bar = prefs.getBoolean("voice_bar", true);
