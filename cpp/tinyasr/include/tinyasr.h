@@ -167,6 +167,12 @@ const char *tinyasr_file_next(tinyasr_file *f);
 float tinyasr_file_progress(const tinyasr_file *f); /* 0..1 of audio pushed so far; -1 for NULL */
 float tinyasr_file_position(const tinyasr_file *f); /* decoded position in seconds; -1 for NULL */
 void tinyasr_file_free(tinyasr_file *f);
+/* How well the texts decoded since the last call explain their audio: mean log-probability per 40 ms, closer to 0 is
+ * better, -1 when nothing was decoded. To compare the same audio in several languages, one decoding at a time. */
+float tinyasr_take_fit(void);
+/* Makes the decoding prefer these phrases (one per line) where the sound allows them: English words inside Armenian
+ * speech come out in Latin letters. Call it before the first push. score <= 0 uses the default (1.3). */
+void tinyasr_file_set_phrases(tinyasr_file *f, const char *phrases, float score);
 
 #ifdef __cplusplus
 }

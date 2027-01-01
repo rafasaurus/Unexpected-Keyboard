@@ -589,9 +589,8 @@ public final class VoiceBubbleService extends Service implements HexVoiceInput.H
       for (String code : getResources().getStringArray(R.array.pref_voice_languages_default))
         chosen.add(code);
     }
-    return juloo.keyboard2.VoiceLanguage.prioritySpec(false, null, chosen,
-        TinyAsrEngine.LANGUAGES, prefs.getString("voice_language_order", ""),
-        prefs.getBoolean("voice_priority_first", false));
+    return juloo.keyboard2.VoiceLanguage.spec_for(false, null, chosen,
+        TinyAsrEngine.LANGUAGES);
   }
 
   private boolean streaming()

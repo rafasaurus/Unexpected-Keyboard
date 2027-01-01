@@ -3,6 +3,7 @@ package juloo.keyboard2.voice;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.util.Log;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -10,7 +11,11 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -78,6 +83,10 @@ public final class TinyAsrEngine
   private final Object _lock = new Object();
   private long _handle;
   private String _loaded_asset;
+  private final HashMap<String, Long> _spare = new HashMap<String, Long>();
+  private String _english_words;
+  private Set<String> _russian_words;
+  private Set<String> _armenian_words;
   private long _lid_handle;
   private ScheduledExecutorService _scheduler;
   private ScheduledFuture<?> _pending_release;
@@ -217,6 +226,16 @@ public final class TinyAsrEngine
   {
     String confident = confident_detection(candidates, raw);
     return confident != null ? confident : current;
+  }
+
+  /** Retry an empty segment with the detector's other listed language, even when uncertain.
+      Never retry a failed decode or override a nonempty result. */
+  static String empty_retry_language(String current, String[] candidates, String raw, String text)
+  {
+    if (text == null || !text.trim().isEmpty())
+      return null;
+    String detected = candidate_language(candidates, lid_language(raw));
+    return detected == null || detected.equals(current) ? null : detected;
   }
 
   /** Root-mean-square level (0..1) of [count] samples starting at [offset]. */
@@ -382,11 +401,98 @@ public final class TinyAsrEngine
       if (count > pcm.length)
         count = pcm.length;
       String[] candidates = candidates_of(language_spec);
-      if (candidates.length > 1)
-        return decode_segmented_locked(pcm, count, candidates,
-            primary_mode(language_spec), job);
+      if (candidates.length > 1 || "hy".equals(candidates[0]))
+        return decode_tracked_locked(pcm, count, language_spec, job);
       return decode_one_locked(pcm, count, candidates[0], job);
     }
+  }
+
+  /** Track each phrase with Munvard's detector and decoder-fit based language selection. */
+  private String decode_tracked_locked(short[] pcm, int count, String spec, long job)
+  {
+    String[] candidates = candidates_of(spec);
+    LanguageTracker tracker = track(spec, job);
+    PhraseSplitter splitter = candidates.length > 1
+        ? new PhraseSplitter(19200, 8000) : new PhraseSplitter(64000);
+    StringBuilder result = new StringBuilder();
+    for (int offset = 0; offset < count; offset += 320)
+    {
+      int n = Math.min(320, count - offset);
+      short[] frame = Arrays.copyOfRange(pcm, offset, offset + n);
+      short[] phrase = splitter.add(frame, n);
+      if (phrase != null && !append_tracked(result, tracker, phrase))
+        return null;
+    }
+    short[] tail = splitter.rest();
+    if (tail.length > 0 && !append_tracked(result, tracker, tail))
+      return null;
+    return result.toString().trim();
+  }
+
+  private static boolean append_tracked(StringBuilder result, LanguageTracker tracker, short[] pcm)
+  {
+    if (pcm.length == 0)
+      return true;
+    String text = tracker.decode(pcm, pcm.length);
+    if (text == null)
+      return false;
+    if (!text.isEmpty())
+    {
+      if (result.length() > 0)
+        result.append(' ');
+      result.append(text);
+    }
+    return true;
+  }
+
+  private LanguageTracker track(String language_spec, final long job)
+  {
+    final String[] candidates = candidates_of(language_spec);
+    return new LanguageTracker(candidates, new LanguageTracker.Ear()
+    {
+      public float[] listen(short[] pcm, int from, int to)
+      {
+        if (!ensure_lid_locked())
+          return null;
+        return TinyAsrNative.lidProbabilities(_lid_handle, pcm, from, to - from,
+            join(candidates));
+      }
+
+      public LanguageTracker.Heard decode(short[] pcm, int from, int to, String language)
+      {
+        short[] part = from == 0 ? pcm : Arrays.copyOfRange(pcm, from, to);
+        if (!ensure_loaded_locked(language))
+          return null;
+        TinyAsrNative.takeFit();
+        List<LanguageTracker.Word> words =
+            decode_words_locked(part, to - from, language, english_words(), job);
+        if (words == null)
+          return null;
+        return new LanguageTracker.Heard(words, TinyAsrNative.takeFit());
+      }
+
+      public List<LanguageTracker.Word> decode_russian_words(short[] pcm, int from, int to)
+      {
+        short[] part = from == 0 ? pcm : Arrays.copyOfRange(pcm, from, to);
+        if (!ensure_model_locked(OHANASR_ASSET))
+          return null;
+        return decode_words_locked(part, to - from, "ru", null, job);
+      }
+
+      public Set<String> common_russian()
+      {
+        if (_russian_words == null)
+          _russian_words = word_set("russian_words.txt");
+        return _russian_words;
+      }
+
+      public Set<String> common_armenian()
+      {
+        if (_armenian_words == null)
+          _armenian_words = word_set("armenian_words.txt");
+        return _armenian_words;
+      }
+    }, primary_mode(language_spec));
   }
 
   /** Batch decode for any multi-language spec: split at pauses. A primary ("!") spec starts in
@@ -415,9 +521,10 @@ public final class TinyAsrEngine
       short[] segment = (start == 0 && end == count)
           ? pcm : Arrays.copyOfRange(pcm, start, end);
       int segment_count = end - start;
+      String raw = null;
       if (lid_ready)
       {
-        String raw = TinyAsrNative.lidDetect(_lid_handle, segment, segment_count,
+        raw = TinyAsrNative.lidDetect(_lid_handle, segment, segment_count,
             join(candidates));
         if (current == null)
         {
@@ -440,6 +547,18 @@ public final class TinyAsrEngine
       String text = decode_one_locked(segment, segment_count, current, job);
       if (text == null)
         return null;
+      String retry = empty_retry_language(current, candidates, raw, text);
+      if (retry != null)
+      {
+        String retried = decode_one_locked(segment, segment_count, retry, job);
+        if (retried == null)
+          return null;
+        if (!retried.trim().isEmpty())
+        {
+          current = retry;
+          text = retried;
+        }
+      }
       if (!text.isEmpty())
       {
         if (out.length() > 0)
@@ -454,7 +573,7 @@ public final class TinyAsrEngine
   {
     if (!ensure_loaded_locked(language))
       return null;
-    byte[] json = TinyAsrNative.decode(_handle, pcm, count, language, job);
+    byte[] json = TinyAsrNative.decode(_handle, pcm, count, language, null, job);
     schedule_release_locked();
     if (json == null)
     {
@@ -476,6 +595,63 @@ public final class TinyAsrEngine
   public void abort(long job)
   {
     TinyAsrNative.abort(job);
+  }
+
+  private List<LanguageTracker.Word> decode_words_locked(short[] pcm, int count,
+      String language, String phrases, long job)
+  {
+    byte[] json = TinyAsrNative.decode(_handle, pcm, count, language, phrases, job);
+    schedule_release_locked();
+    if (json == null)
+      return null;
+    try
+    {
+      JSONArray events = new JSONArray(new String(json, StandardCharsets.UTF_8));
+      List<LanguageTracker.Word> words = new ArrayList<LanguageTracker.Word>();
+      for (int i = 0; i < events.length(); i++)
+      {
+        JSONObject word = events.getJSONObject(i);
+        words.add(new LanguageTracker.Word(word.optString("text", ""),
+            (float)word.optDouble("start", 0.), (float)word.optDouble("end", 0.),
+            (float)word.optDouble("sure", 0.), word.optBoolean("join", false)));
+      }
+      return words;
+    }
+    catch (JSONException e)
+    {
+      Log.w(TAG, "Unreadable tinyasr transcript", e);
+      return null;
+    }
+  }
+
+  private String english_words()
+  {
+    if (_english_words == null)
+      _english_words = read_words("english_words.txt");
+    return _english_words;
+  }
+
+  private Set<String> word_set(String asset)
+  {
+    return new HashSet<String>(Arrays.asList(read_words(asset).split("\n")));
+  }
+
+  private String read_words(String asset)
+  {
+    try (InputStream in = _assets.open(ASSET_DIR + "/" + asset))
+    {
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      byte[] buf = new byte[65536];
+      int n;
+      while ((n = in.read(buf)) > 0)
+        out.write(buf, 0, n);
+      return out.toString("UTF-8");
+    }
+    catch (IOException e)
+    {
+      Log.e(TAG, "Cannot read " + asset, e);
+      return "";
+    }
   }
 
   /** Joins the "text" fields of tinyasr's word events into one transcript, honouring "join". */
@@ -534,12 +710,22 @@ public final class TinyAsrEngine
 
   private boolean ensure_loaded_locked(String language)
   {
-    String asset = selected_asset(language);
+    return ensure_model_locked(selected_asset(language));
+  }
+
+  private boolean ensure_model_locked(String asset)
+  {
     if (asset == null)
       return false;
     if (_handle != 0 && asset.equals(_loaded_asset))
       return true;
-    free_model_locked();
+    if (_handle != 0)
+      _spare.put(_loaded_asset, _handle);
+    Long spare = _spare.remove(asset);
+    _handle = spare == null ? 0 : spare;
+    _loaded_asset = spare == null ? null : asset;
+    if (_handle != 0)
+      return true;
     try
     {
       File vad = extract(VAD_ASSET, VAD_SIZE);
@@ -597,6 +783,9 @@ public final class TinyAsrEngine
   private void free_locked()
   {
     free_model_locked();
+    for (long handle : _spare.values())
+      TinyAsrNative.free(handle);
+    _spare.clear();
     if (_lid_handle != 0)
       TinyAsrNative.lidFree(_lid_handle);
     _lid_handle = 0;

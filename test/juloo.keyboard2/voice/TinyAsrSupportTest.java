@@ -11,6 +11,16 @@ import org.junit.Test;
 public class TinyAsrSupportTest
 {
   @Test
+  public void emptySegmentCanRetryTheDetectorsOtherSelectedLanguage()
+  {
+    String[] candidates = { "en", "hy", "ru" };
+    assertEquals("hy", TinyAsrEngine.empty_retry_language("en", candidates, "hy|0.42", ""));
+    assertNull(TinyAsrEngine.empty_retry_language("en", candidates, "hy|0.42", "hello"));
+    assertNull(TinyAsrEngine.empty_retry_language("en", candidates, "en|0.42", ""));
+    assertNull(TinyAsrEngine.empty_retry_language("en", candidates, "de|0.99", ""));
+    assertNull(TinyAsrEngine.empty_retry_language("en", candidates, null, ""));
+  }
+  @Test
   public void bundledModelsCoverArmenianAndEnglishRussian()
   {
     assertEquals("en-ru-uk.tzf", TinyAsrEngine.model_asset("en"));

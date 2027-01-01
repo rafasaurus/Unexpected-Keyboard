@@ -143,13 +143,15 @@ fn words(ws: &[Word], o: &mut String) {
         push_fixed(o, w.start, 2);
         o.push_str(",\"end\":");
         push_fixed(o, w.end, 2);
+        o.push_str(",\"sure\":");
+        push_fixed(o, w.sure, 2);
         o.push_str(if w.join { ",\"join\":true}" } else { "}" });
     }
     o.push(']');
 }
 
 /// Events as a JSON array: {"type": "commit", "words": [...]}, {"type": "partial", "open": [...], "tail": [...]},
-/// {"type": "eou", "at": s, "p": P}; a word is {"text", "start", "end"} plus "join": true when it is written without a
+/// {"type": "eou", "at": s, "p": P}; a word is {"text", "start", "end", "sure"} plus "join": true when it is written without a
 /// space before it (Khmer syllables, Chinese characters).
 pub fn events_json(ev: &[Event]) -> String {
     let mut o = String::from("[");
@@ -594,6 +596,28 @@ pub unsafe extern "C" fn tinyasr_file_position(f: *const CFile) -> f32 {
     unsafe { f.as_ref() }.map_or(-1.0, |f| f.f.position())
 }
 
+/// Makes the decoding prefer these phrases (one per line) where the sound allows them; call before the first push.
+/// `score` <= 0: the default.
+///
+/// # Safety
+/// `f` comes from `tinyasr_file_new`; `phrases` is NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tinyasr_file_set_phrases(f: *mut CFile, phrases: *const core::ffi::c_char, score: f32) {
+    if f.is_null() || phrases.is_null() {
+        return;
+    }
+    let (f, text) = unsafe { (&mut *f, core::ffi::CStr::from_ptr(phrases)) };
+    let Ok(text) = text.to_str() else { return };
+    let list: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    f.f.set_context_phrases(&list, if score > 0.0 { score } else { crate::DEFAULT_CONTEXT_SCORE });
+}
+
+/// Mean log-probability per 40 ms of the texts chosen since the last call; -1 when nothing was decoded.
+#[unsafe(no_mangle)]
+pub extern "C" fn tinyasr_take_fit() -> f32 {
+    crate::take_fit().unwrap_or(-1.0)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tinyasr_file_free(f: *mut CFile) {
     if !f.is_null() {
@@ -609,13 +633,13 @@ mod tests {
     #[test]
     fn events_json_formats_floats_and_escapes() {
         let ev = [
-            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true }]),
+            Event::Commit(vec![Word { text: "hi\t\"\\\n".into(), start: 0.0, end: 1.236, join: true, sure: -0.5 }]),
             Event::Eou { at: 12.344, p: 0.9876 },
         ];
         let got = events_json(&ev);
         assert_eq!(
             got,
-            r#"[{"type":"commit","words":[{"text":"hi\u0009\"\\\n","start":0.00,"end":1.24,"join":true}]},{"type":"eou","at":12.34,"p":0.988}]"#
+            r#"[{"type":"commit","words":[{"text":"hi\u0009\"\\\n","start":0.00,"end":1.24,"sure":-0.50,"join":true}]},{"type":"eou","at":12.34,"p":0.988}]"#
         );
     }
 }

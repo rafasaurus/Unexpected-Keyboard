@@ -161,11 +161,6 @@
     <string name="pref_voice_language_mode_e_layout" tools:ignore="MissingTranslation">Follow keyboard layout</string>
     <string name="pref_voice_languages_title" tools:ignore="MissingTranslation">Languages I speak</string>
     <string name="pref_voice_languages_summary" tools:ignore="MissingTranslation">Languages used for voice input; several are detected and switched between while speaking</string>
-    <string name="pref_voice_priority_title" tools:ignore="MissingTranslation">Language priority</string>
-    <string name="pref_voice_priority_summary" tools:ignore="MissingTranslation">Order the languages selected above</string>
-    <string name="pref_voice_priority_help" tools:ignore="MissingTranslation">Tap a language to move it up. Top is first.</string>
-    <string name="pref_voice_priority_first_title" tools:ignore="MissingTranslation">Start AUTO with first language</string>
-    <string name="pref_voice_priority_first_summary" tools:ignore="MissingTranslation">Off: detect the language first. On: start with the first priority language and switch when another is detected.</string>
     <string name="pref_voice_language_e_en" tools:ignore="MissingTranslation">English</string>
     <string name="pref_voice_language_e_ru" tools:ignore="MissingTranslation">Русский</string>
     <string name="pref_voice_language_e_uk" tools:ignore="MissingTranslation">Українська</string>

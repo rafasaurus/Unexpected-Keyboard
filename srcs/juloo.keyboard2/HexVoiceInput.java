@@ -228,6 +228,7 @@ public final class HexVoiceInput
       if (target == null)
         return false;
       run.selectedLanguage = target;
+      run.manualOverrideUsed = true;
     }
     run.updateLanguage(target, false);
     return true;
@@ -436,6 +437,7 @@ public final class HexVoiceInput
     volatile String captureFailure;
     /** Language requested by a chip tap; applied by the inference worker / batch decode. */
     volatile String selectedLanguage;
+    volatile boolean manualOverrideUsed;
     /** When the waveform last got a level; Hex's recorder meters every 75 ms. */
     long lastLevelAt;
     /** Queue drops already logged by the capture thread. */
@@ -449,10 +451,8 @@ public final class HexVoiceInput
     {
       this.language = HexSpeech.normalizeLanguage(language);
       this.streaming = streaming;
-      this.candidates = VoiceLanguageChoice.orderedCandidates(this.language,
-          DirectBootAwarePreferences.get_shared_preferences(context)
-              .getString("voice_language_order", ""));
-      this.job = streaming ? 0L : NEXT_BATCH_JOB.getAndIncrement();
+      this.candidates = VoiceLanguageChoice.candidates(this.language);
+      this.job = NEXT_BATCH_JOB.getAndIncrement();
     }
 
     void signalCapture()
@@ -820,6 +820,17 @@ public final class HexVoiceInput
         {
           if (!cancelled)
             text = stream.finish();
+          if (!cancelled && VoiceLanguageChoice.needsTracker(candidates, manualOverrideUsed))
+          {
+            short[] audio;
+            synchronized (lock)
+            {
+              audio = buffer.toArray();
+            }
+            String tracked = speech.decode(audio, audio.length, language, job);
+            if (tracked != null && !tracked.trim().isEmpty())
+              text = tracked;
+          }
         }
         catch (Throwable error)
         {

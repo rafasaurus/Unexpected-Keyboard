@@ -17,10 +17,12 @@ public class VoiceLanguageChoiceTest
   }
 
   @Test
-  public void chipOrderCanDifferFromLayoutPrimary()
+  public void finalTrackerReprocessRespectsManualLanguageOverride()
   {
-    assertArrayEquals(new String[]{"hy", "en", "ru"},
-        VoiceLanguageChoice.orderedCandidates("!ru,hy,en", "hy,en,ru"));
+    assertEquals(true, VoiceLanguageChoice.needsTracker(new String[]{"en", "hy"}, false));
+    assertEquals(true, VoiceLanguageChoice.needsTracker(new String[]{"hy"}, false));
+    assertEquals(false, VoiceLanguageChoice.needsTracker(new String[]{"en"}, false));
+    assertEquals(false, VoiceLanguageChoice.needsTracker(new String[]{"en", "hy"}, true));
   }
 
   @Test
