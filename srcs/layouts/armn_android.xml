@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<keyboard name="Armenian" script="armenian">
+<keyboard name="Armenian" script="armenian" lang="hy">
   <row>
     <key key0="է" key2="1"/>
     <key key0="թ" key2="2" key1="~" key3="\@"/>

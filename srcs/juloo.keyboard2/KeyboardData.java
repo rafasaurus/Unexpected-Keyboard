@@ -26,6 +26,8 @@ public final class KeyboardData
   public final Modmap modmap;
   /** Might be null. */
   public final String script;
+  /** The [lang] attribute: the dictation language code of the layout, might be null. */
+  public final String lang;
   /** Might be different from [script]. Might be null. */
   public final String numpad_script;
   /** The [name] attribute. Might be null.  */
@@ -246,6 +248,9 @@ public final class KeyboardData
     String script = parser.getAttributeValue(null, "script");
     if (script != null && script.equals(""))
       throw error(parser, "'script' attribute cannot be empty");
+    String lang = parser.getAttributeValue(null, "lang");
+    if (lang != null && lang.equals(""))
+      lang = null;
     String numpad_script = parser.getAttributeValue(null, "numpad_script");
     if (numpad_script == null)
       numpad_script = script;
@@ -271,7 +276,7 @@ public final class KeyboardData
       }
     }
     float kw = (specified_kw != 0f) ? specified_kw : compute_max_width(rows);
-    return new KeyboardData(rows, kw, modmap, script, numpad_script, name,
+    return new KeyboardData(rows, kw, modmap, script, lang, numpad_script, name,
         bottom_row, embedded_number_row, locale_extra_keys,
         autocapitalisation);
   }
@@ -292,7 +297,7 @@ public final class KeyboardData
   }
 
   protected KeyboardData(List<Row> rows_, float kw, Modmap mm, String sc,
-      String npsc, String name_, boolean bottom_row_,
+      String lang_, String npsc, String name_, boolean bottom_row_,
       boolean embedded_number_row_, boolean locale_extra_keys_,
       boolean autocapitalisation_)
   {
@@ -302,6 +307,7 @@ public final class KeyboardData
     rows = rows_;
     modmap = mm;
     script = sc;
+    lang = lang_;
     numpad_script = npsc;
     name = name_;
     keysWidth = Math.max(kw, 1f);
@@ -313,14 +319,14 @@ public final class KeyboardData
   }
 
   public static final KeyboardData EMPTY =
-    new KeyboardData(Collections.emptyList(), 1f, null, null, null, null, true,
+    new KeyboardData(Collections.emptyList(), 1f, null, null, null, null, null, true,
         false, true, true);
 
   /** Copies the fields of a keyboard, with rows changed. */
   public KeyboardData with_rows(List<Row> rows_)
   {
     return new KeyboardData(rows_, compute_max_width(rows_), modmap, script,
-        numpad_script, name, bottom_row, embedded_number_row,
+        lang, numpad_script, name, bottom_row, embedded_number_row,
         locale_extra_keys, autocapitalisation);
   }
 

@@ -49,6 +49,11 @@ public class ConfigPrefs
   public int custom_border_radius;
   public float custom_border_line_width;
   public int clipboard_history_duration;
+  public String voice_language_mode;
+  public java.util.Set<String> voice_languages;
+  public String voice_hy_model;
+  public boolean voice_streaming;
+  public boolean voice_bar;
 
   protected void load(SharedPreferences prefs)
   {
@@ -56,7 +61,7 @@ public class ConfigPrefs
     show_numpad = Show_numpad.of_string(prefs.getString("show_numpad", "never"), Show_numpad.Never);
     numpad_layout = Numpad_layout.of_string(prefs.getString("numpad_layout", "high_first"), Numpad_layout.High_first);
     split_layout = Split_layout.of_string(prefs.getString("split_layout", "wide"), Split_layout.Wide);
-    suggestions = prefs.getBoolean("suggestions", true);
+    suggestions = prefs.getBoolean("suggestions", false);
     space_bar_auto_complete = prefs.getBoolean("space_bar_auto_complete", false);
     suggestions_add_space = prefs.getBoolean("suggestions_add_space", true);
     swipe_dist = float_of_string(prefs.getString("swipe_dist", "15"), 15.0f);
@@ -96,6 +101,11 @@ public class ConfigPrefs
     custom_border_radius = prefs.getInt("custom_border_radius", 0);
     custom_border_line_width = prefs.getFloat("custom_border_line_width", 0.0f);
     clipboard_history_duration = int_of_string(prefs.getString("clipboard_history_duration", "5"), 5);
+    voice_language_mode = prefs.getString("voice_language_mode", "auto");
+    voice_languages = prefs.getStringSet("voice_languages", new java.util.HashSet<String>(java.util.Arrays.asList("en", "ru", "uk", "hy", "ka")));
+    voice_hy_model = prefs.getString("voice_hy_model", "tinyasr");
+    voice_streaming = prefs.getBoolean("voice_streaming", false);
+    voice_bar = prefs.getBoolean("voice_bar", true);
   }
 
   static enum Change_method_key_replacement

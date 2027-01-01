@@ -157,4 +157,41 @@
     <item>30</item>
     <item>-1</item>
   </string-array>
+  <string-array name="pref_voice_language_mode_entries">
+    <item>@string/pref_voice_language_mode_e_auto</item>
+    <item>@string/pref_voice_language_mode_e_layout</item>
+  </string-array>
+  <string-array name="pref_voice_language_mode_values">
+    <item>auto</item>
+    <item>layout</item>
+  </string-array>
+  <string-array name="pref_voice_languages_entries">
+    <item>@string/pref_voice_language_e_en</item>
+    <item>@string/pref_voice_language_e_ru</item>
+    <item>@string/pref_voice_language_e_uk</item>
+    <item>@string/pref_voice_language_e_hy</item>
+    <item>@string/pref_voice_language_e_ka</item>
+  </string-array>
+  <string-array name="pref_voice_languages_values">
+    <item>en</item>
+    <item>ru</item>
+    <item>uk</item>
+    <item>hy</item>
+    <item>ka</item>
+  </string-array>
+  <string-array name="pref_voice_languages_default">
+    <item>en</item>
+    <item>ru</item>
+    <item>uk</item>
+    <item>hy</item>
+    <item>ka</item>
+  </string-array>
+  <string-array name="pref_voice_hy_model_entries">
+    <item>@string/pref_voice_hy_model_e_ohanasr</item>
+    <item>@string/pref_voice_hy_model_e_tinyasr</item>
+  </string-array>
+  <string-array name="pref_voice_hy_model_values">
+    <item>ohanasr</item>
+    <item>tinyasr</item>
+  </string-array>
 </resources>

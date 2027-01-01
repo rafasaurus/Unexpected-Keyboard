@@ -37,7 +37,7 @@ Useful links.
   https://github.com/Julow/Unexpected-Keyboard/tree/master/srcs/layouts
 
 -->
-<keyboard name="QWERTY (US)" script="latin">
+<keyboard name="QWERTY (US)" script="latin" lang="en">
   <row>
     <key c="q" ne="1" se="loc esc"/>
     <key c="w" nw="~" ne="2" sw="\@"/>

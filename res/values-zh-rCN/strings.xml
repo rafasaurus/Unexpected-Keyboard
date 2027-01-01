@@ -171,4 +171,10 @@
     <string name="pref_theme_e_gradientpurplepink">紫粉渐变</string>
     <string name="pref_dialog_edit_text">自定义</string>
     <string name="dictionary_switcher_title">切换语言</string>
+    <string name="toast_voice_connecting">正在准备语音输入…</string>
+    <string name="toast_voice_listening">正在聆听…再次点击语音键即可停止</string>
+    <string name="toast_voice_finishing">正在完成语音输入…</string>
+    <string name="toast_voice_permission_granted">已授予麦克风权限</string>
+    <string name="toast_voice_permission_denied">语音输入需要麦克风权限</string>
+    <string name="toast_voice_input_failed">语音输入失败：%1$s</string>
 </resources>
