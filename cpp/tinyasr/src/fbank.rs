@@ -19,10 +19,56 @@ struct Mel {
     w: Vec<f32>,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fft_matches_strided_butterflies_bit_for_bit() {
+        const H: usize = FFT / 2;
+        let fb = Fbank::new();
+        for case in 0..5 {
+            let mut re = [0.0; H];
+            let mut im = [0.0; H];
+            for i in 0..H {
+                (re[i], im[i]) = match case {
+                    0 => (0.0, -0.0),
+                    1 => (1.0, -1.0),
+                    2 => (if i == H - 1 { 1.0 } else { 0.0 }, 0.0),
+                    3 => (f32::from_bits(i as u32), -f32::MIN_POSITIVE),
+                    _ => (((i * 71) % 127) as f32 / 31.0 - 2.0, ((i * 59) % 101) as f32 / 17.0 - 3.0),
+                };
+            }
+            let mut expected = core::array::from_fn::<_, H, _>(|i| {
+                let j = i.reverse_bits() >> (usize::BITS - H.ilog2());
+                (re[j], im[j])
+            });
+            for stage in 1..=H.ilog2() {
+                let len = 1 << stage;
+                for group in expected.chunks_exact_mut(len) {
+                    for k in 0..len / 2 {
+                        let (c, d) = fb.tw[k * (FFT / len)];
+                        let (a, b) = group[k];
+                        let (u, v) = group[k + len / 2];
+                        let (r, s) = (u * c - v * d, u * d + v * c);
+                        group[k] = (a + r, b + s);
+                        group[k + len / 2] = (a - r, b - s);
+                    }
+                }
+            }
+            fb.fft_half(&mut re, &mut im);
+            for (i, (r, s)) in expected.into_iter().enumerate() {
+                assert_eq!((re[i].to_bits(), im[i].to_bits()), (r.to_bits(), s.to_bits()), "case {case}, bin {i}");
+            }
+        }
+    }
+}
+
 pub struct Fbank {
     window: Vec<f32>,
     mel: Vec<Mel>,
     tw: Vec<(f32, f32)>,
+    stage_tw: Vec<(f32, f32)>,
 }
 
 fn mel_scale(f: f64) -> f64 {
@@ -53,13 +99,19 @@ impl Fbank {
                 Mel { first, w }
             })
             .collect();
-        let tw = (0..FFT / 2)
+        let tw: Vec<_> = (0..FFT / 2)
             .map(|k| {
                 let a = -2.0 * core::f64::consts::PI * k as f64 / FFT as f64;
                 (a.cos() as f32, a.sin() as f32)
             })
             .collect();
-        Fbank { window, mel, tw }
+        // Pack each stage once. A half-width h starts at h-1 (1 + 2 + ... + h/2).
+        let mut stage_tw = Vec::with_capacity(FFT / 2 - 1);
+        for stage in 1..=(FFT / 2).ilog2() {
+            let len = 1 << stage;
+            stage_tw.extend((0..len / 2).map(|k| tw[k * (FFT / len)]));
+        }
+        Fbank { window, mel, tw, stage_tw }
     }
 
     /// Number of frames for `n` samples once the input is complete.
@@ -147,7 +199,7 @@ impl Fbank {
         out
     }
 
-    /// In-place radix-2 FFT of length FFT / 2 (256), reusing even-indexed twiddles from `self.tw`.
+    /// In-place radix-2 FFT of length FFT / 2 (256).
     fn fft_half(&self, re: &mut [f32; FFT / 2], im: &mut [f32; FFT / 2]) {
         const H: usize = FFT / 2;
         let mut j = 0;
@@ -163,13 +215,15 @@ impl Fbank {
                 im.swap(i, j);
             }
         }
-        let mut len = 2;
-        while len <= H {
-            let step = FFT / len;
-            for s in (0..H).step_by(len) {
-                for k in 0..len / 2 {
-                    let (c, d) = self.tw[k * step];
-                    let (a, b) = (s + k, s + k + len / 2);
+        // Fixed widths and contiguous inputs let LLVM vectorize independent butterflies
+        // (NEON on Android) without changing rounding or the order of stages.
+        #[inline(always)]
+        fn stage<const N: usize>(re: &mut [f32; H], im: &mut [f32; H], tw: &[(f32, f32)]) {
+            let w = &tw[N - 1..2 * N - 1];
+            for s in (0..H).step_by(2 * N) {
+                for k in 0..N {
+                    let (c, d) = w[k];
+                    let (a, b) = (s + k, s + k + N);
                     let (xr, xi) = (re[b] * c - im[b] * d, re[b] * d + im[b] * c);
                     re[b] = re[a] - xr;
                     im[b] = im[a] - xi;
@@ -177,7 +231,15 @@ impl Fbank {
                     im[a] += xi;
                 }
             }
-            len <<= 1;
         }
+        const { assert!(H == 256) };
+        stage::<1>(re, im, &self.stage_tw);
+        stage::<2>(re, im, &self.stage_tw);
+        stage::<4>(re, im, &self.stage_tw);
+        stage::<8>(re, im, &self.stage_tw);
+        stage::<16>(re, im, &self.stage_tw);
+        stage::<32>(re, im, &self.stage_tw);
+        stage::<64>(re, im, &self.stage_tw);
+        stage::<128>(re, im, &self.stage_tw);
     }
 }
